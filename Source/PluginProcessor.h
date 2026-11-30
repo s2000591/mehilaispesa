@@ -47,6 +47,7 @@ public:
     float morphedValue (const char* pid) const;
 
     // parvinäkymälle: mehiläisten paikat (äänisäie kirjoittaa, editori lukee)
+    std::atomic<double> uiScale { 0.0 };   // käyttöliittymän koko; 0 = ei vielä valittu (sovitetaan näytölle)
     static constexpr int kShow = 160;
     std::array<std::atomic<float>, kShow> swarmX {}, swarmY {}, swarmL {};
     std::atomic<int> swarmN { 0 };

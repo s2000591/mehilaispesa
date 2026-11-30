@@ -151,7 +151,7 @@ void PesaLook::drawToggleButton (Graphics& g, ToggleButton& b, bool over, bool)
 }
 
 // ---------------------------------------------------------------------------
-PesaEditor::Knob& PesaEditor::knob (const char* pid, const String& name, const String& tip)
+PesaPanel::Knob& PesaPanel::knob (const char* pid, const String& name, const String& tip)
 {
     auto k = std::make_unique<Knob>();
     k->slider.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
@@ -169,9 +169,8 @@ PesaEditor::Knob& PesaEditor::knob (const char* pid, const String& name, const S
     return *knobs.back();
 }
 
-PesaEditor::PesaEditor (PesaProcessor& p) : AudioProcessorEditor (p), proc (p), swarm (p)
+PesaPanel::PesaPanel (PesaProcessor& p) : proc (p), swarm (p)
 {
-    setLookAndFeel (&look);
     using namespace mh;
 
     for (int i = 0; i < proc.getNumPrograms(); ++i) presetBox.addItem (proc.getProgramName (i), i + 1);
@@ -252,12 +251,12 @@ PesaEditor::PesaEditor (PesaProcessor& p) : AudioProcessorEditor (p), proc (p), 
     for (auto* b : { &storeA, &recallA, &storeB, &recallB }) addAndMakeVisible (*b);
 
     sendLookAndFeelChange();
-    setSize (1140, 860);
+    setSize (kW, kH);
     updateMorphUi();
     startTimerHz (20);
 }
 
-void PesaEditor::updateMorphUi()
+void PesaPanel::updateMorphUi()
 {
     shownA = proc.hasEnd (0); shownB = proc.hasEnd (1);
     recallA.setEnabled (shownA); recallB.setEnabled (shownB);
@@ -265,7 +264,7 @@ void PesaEditor::updateMorphUi()
     storeB.setColour (TextButton::buttonColourId, shownB ? amber.withAlpha (0.45f) : waxHi);
 }
 
-void PesaEditor::timerCallback()
+void PesaPanel::timerCallback()
 {
     const bool on = proc.apvts.getRawParameterValue (mh::id::morph)->load() > 0.5f;
     if (on != shownMorph)
@@ -290,7 +289,7 @@ void PesaEditor::timerCallback()
 }
 
 // morfin todellinen arvo: hunajapiste nupin kehällä
-void PesaEditor::paintOverChildren (Graphics& g)
+void PesaPanel::paintOverChildren (Graphics& g)
 {
     if (! shownMorph) return;
     for (const auto& [pid, k] : byId)
@@ -319,15 +318,50 @@ void PesaEditor::paintOverChildren (Graphics& g)
     }
 }
 
-PesaEditor::~PesaEditor() { stopTimer(); setLookAndFeel (nullptr); }
+PesaPanel::~PesaPanel() { stopTimer(); }
 
-Rectangle<int> PesaEditor::section (Rectangle<int> r, const String& title)
+// ---------------------------------------------------------------------------
+PesaEditor::PesaEditor (PesaProcessor& p) : AudioProcessorEditor (p), proc (p), panel (p)
+{
+    addAndMakeVisible (panel);
+    setLookAndFeel (&look);          // välittyy paneelille ja kaikille nupeille
+
+    constexpr double W = PesaPanel::kW, H = PesaPanel::kH;
+    constexpr double minS = 0.45, maxS = 1.6;
+    setResizable (true, true);
+    setResizeLimits (roundToInt (W * minS), roundToInt (H * minS), roundToInt (W * maxS), roundToInt (H * maxS));
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio (W / H);
+
+    // aloituskoko: viimeksi käytetty, tai ensimmäisellä kerralla sellainen, joka mahtuu näytölle
+    // (varaa tilaa isännän ikkunan otsikkopalkille ja tehtäväpalkille)
+    double s = proc.uiScale.load();
+    if (s <= 0.0)
+    {
+        s = 1.0;
+        if (auto* d = Desktop::getInstance().getDisplays().getPrimaryDisplay(); d != nullptr && d->userArea.getHeight() > 300)
+            s = jmin (1.0, (d->userArea.getHeight() - 140) / H, (d->userArea.getWidth() - 60) / W);
+    }
+    s = jlimit (minS, maxS, s);
+    setSize (roundToInt (W * s), roundToInt (H * s));
+}
+
+PesaEditor::~PesaEditor() { setLookAndFeel (nullptr); }
+
+void PesaEditor::resized()
+{
+    const float s = (float) getWidth() / (float) PesaPanel::kW;
+    panel.setBounds (0, 0, PesaPanel::kW, PesaPanel::kH);
+    panel.setTransform (AffineTransform::scale (s));
+    proc.uiScale.store (s);
+}
+
+Rectangle<int> PesaPanel::section (Rectangle<int> r, const String& title)
 {
     sections.push_back ({ title, r });
     return r.reduced (8, 0).withTrimmedTop (26).withTrimmedBottom (6);
 }
 
-void PesaEditor::placeRow (Rectangle<int> area, std::initializer_list<Knob*> ks)
+void PesaPanel::placeRow (Rectangle<int> area, std::initializer_list<Knob*> ks)
 {
     const int w = area.getWidth() / jmax (1, (int) ks.size());
     for (auto* k : ks)
@@ -338,7 +372,7 @@ void PesaEditor::placeRow (Rectangle<int> area, std::initializer_list<Knob*> ks)
     }
 }
 
-void PesaEditor::paint (Graphics& g)
+void PesaPanel::paint (Graphics& g)
 {
     g.fillAll (wax);
     // hunajakennotausta
@@ -378,7 +412,7 @@ void PesaEditor::paint (Graphics& g)
     g.drawText ("INSTRUMENTTI", m.withY (m.getY() - 22.0f).withHeight (20.0f).toNearestInt(), Justification::centredRight);
 }
 
-void PesaEditor::resized()
+void PesaPanel::resized()
 {
     using namespace mh;
     sections.clear();

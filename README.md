@@ -49,6 +49,9 @@ jolloin tila on tavallinen stereo. Kytkin ei kuulu presetteihin, joten presetin 
 **Parvinäkymä** näyttää mehiläiset ylhäältä katsottuna: pää on keskellä nenä eteenpäin, ja renkaat
 ovat 0,5, 1,5 ja 3 metrin kohdalla.
 
+**Ikkunan koko:** käyttöliittymää voi suurentaa ja pienentää vetämällä oikeasta alakulmasta (kuvasuhde
+pysyy samana). Ensimmäisellä avauksella koko sovitetaan näytölle, ja valittu koko tallentuu projektiin.
+
 ## Tehdaspresetit
 
 | # | Preset | Näyte |

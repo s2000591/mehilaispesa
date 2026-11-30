@@ -191,6 +191,8 @@ void PesaProcessor::getStateInformation (juce::MemoryBlock& destData)
                 m.setProperty (juce::String (end == 0 ? "a_" : "b_") + ids[(size_t) i], v, nullptr);
     state.removeChild (state.getChildWithName ("MORPH"), nullptr);
     state.appendChild (m, nullptr);
+    if (const double s = uiScale.load(); s > 0.0)
+        state.setProperty ("uiScale", s, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -209,6 +211,8 @@ void PesaProcessor::setStateInformation (const void* data, int sizeInBytes)
                     const auto key = juce::Identifier (juce::String (end == 0 ? "a_" : "b_") + ids[(size_t) i]);
                     ends[(size_t) end][(size_t) i].store (m.isValid() && m.hasProperty (key) ? (float) m[key] : std::numeric_limits<float>::quiet_NaN());
                 }
+            if (state.hasProperty ("uiScale"))
+                uiScale.store ((double) state["uiScale"]);
             apvts.replaceState (state);
         }
 }

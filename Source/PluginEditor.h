@@ -35,11 +35,13 @@ private:
     float wing = 0;
 };
 
-class PesaEditor : public juce::AudioProcessorEditor, private juce::Timer
+// Koko käyttöliittymä suunnittelukoossa kW × kH. PesaEditor skaalaa sen ikkunan kokoon.
+class PesaPanel : public juce::Component, private juce::Timer
 {
 public:
-    explicit PesaEditor (PesaProcessor&);
-    ~PesaEditor() override;
+    static constexpr int kW = 1140, kH = 860;
+    explicit PesaPanel (PesaProcessor&);
+    ~PesaPanel() override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void paintOverChildren (juce::Graphics&) override;
@@ -59,7 +61,6 @@ private:
     juce::Rectangle<int> section (juce::Rectangle<int> r, const juce::String& title);
 
     PesaProcessor& proc;
-    PesaLook look;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::map<juce::String, Knob*> byId;
     std::vector<Section> sections;
@@ -82,6 +83,24 @@ private:
     bool shownMorph = false, shownA = false, shownB = false;
     std::map<juce::String, float> shownVals;
     SwarmView swarm;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PesaPanel)
+};
+
+// Skaalautuva ikkuna: kulmasta venytettävä, kuvasuhde lukittu. Ensimmäisellä avauksella
+// koko sovitetaan näytölle; myöhemmin käytetään viimeksi valittua kokoa (tallentuu tilaan).
+class PesaEditor : public juce::AudioProcessorEditor
+{
+public:
+    explicit PesaEditor (PesaProcessor&);
+    ~PesaEditor() override;
+    void resized() override;
+    void pollNow() { panel.pollNow(); }
+
+private:
+    PesaProcessor& proc;
+    PesaLook look;
+    PesaPanel panel;
     juce::TooltipWindow tooltips { this, 500 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PesaEditor)

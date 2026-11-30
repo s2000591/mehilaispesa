@@ -132,9 +132,23 @@ int main (int argc, char** argv)
         if (auto* rp = proc.apvts.getParameter (mh::id::binaural)) rp->setValueNotifyingHost (1.0f);
         render (proc, { { 0.05, 57, 100, true }, { 0.05, 64, 100, true } }, 2.0);
         if (auto* pe = dynamic_cast<PesaEditor*> (ed.get())) pe->pollNow();
+        ed->setSize (PesaPanel::kW, PesaPanel::kH);   // README-kuva täysikokoisena
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         File f = dir.getChildFile ("editor.png"); f.deleteFile();
         if (auto os = f.createOutputStream()) PNGImageFormat().writeImageToStream (img, *os);
+
+        // pienennetty ikkuna: koko käyttöliittymä skaalautuu, kuvasuhde säilyy
+        ed->setSize (PesaPanel::kW * 6 / 10, PesaPanel::kH * 6 / 10);
+        check (ed->getWidth() == PesaPanel::kW * 6 / 10 && std::abs (proc.uiScale.load() - 0.6) < 0.01,
+               String::formatted ("skaalaus: %d x %d, uiScale %.2f", ed->getWidth(), ed->getHeight(), proc.uiScale.load()));
+        auto small = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        File fs = dir.getChildFile ("editor_small.png"); fs.deleteFile();
+        if (auto os = fs.createOutputStream()) PNGImageFormat().writeImageToStream (small, *os);
+
+        // koko tallentuu tilaan ja palautuu
+        MemoryBlock mb; proc.getStateInformation (mb);
+        PesaProcessor p2; p2.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (std::abs (p2.uiScale.load() - 0.6) < 0.01, "skaalaus tallentuu tilaan");
     }
     std::printf (failures == 0 ? "KAIKKI OK\n" : "%d VIRHETTÄ\n", failures);
     return failures == 0 ? 0 : 1;
