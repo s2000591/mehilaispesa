@@ -35,14 +35,15 @@ private:
     float wing = 0;
 };
 
-class PesaEditor : public juce::AudioProcessorEditor
+class PesaEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
     explicit PesaEditor (PesaProcessor&);
     ~PesaEditor() override;
     void paint (juce::Graphics&) override;
     void resized() override;
-    void pollNow() { swarm.pollNow(); }
+    void paintOverChildren (juce::Graphics&) override;
+    void pollNow() { swarm.pollNow(); timerCallback(); }
 
 private:
     struct Knob
@@ -68,6 +69,18 @@ private:
     juce::ToggleButton phones { "KUULOKKEET" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> phonesAtt;
     juce::ComboBox presetBox;
+
+    // 0.2.0: lajit ja morfi
+    juce::ComboBox species1Box, species2Box;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> species1Att, species2Att;
+    juce::ToggleButton morphOn { "MORFI" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> morphOnAtt;
+    juce::TextButton storeA { juce::String::fromUTF8 ("TALLENNA PESÄ") }, recallA { "HAE" },
+                     storeB { "TALLENNA INSTR." }, recallB { "HAE" };
+    void timerCallback() override;
+    void updateMorphUi();
+    bool shownMorph = false, shownA = false, shownB = false;
+    std::map<juce::String, float> shownVals;
     SwarmView swarm;
     juce::TooltipWindow tooltips { this, 500 };
 

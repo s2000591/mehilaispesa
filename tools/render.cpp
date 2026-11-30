@@ -107,6 +107,102 @@ int main (int argc, char** argv)
         const bool ok = e.activeVoices() == 0; if (! ok) ++fails;
         std::printf ("%s vapautus: aktiivisia ääniä %d\n", ok ? "  ok  " : "  FAIL", e.activeVoices());
     }
+    // ---------------- 0.2.0 ----------------
+    auto renderP = [] (const Params& p, int note, double secs, int offAt = -1)
+    {
+        Engine e; e.setParams (p); e.prepare (48000); e.noteOn (note, 1.0f);
+        const int N = (int) (secs * 48000); std::vector<float> L ((size_t) N), R ((size_t) N);
+        for (int i = 0; i < N; i += 64) { if (offAt >= 0 && i == offAt) e.noteOff (note); e.render (&L[(size_t) i], &R[(size_t) i], std::min (64, N - i)); }
+        return L;
+    };
+    auto hfRatio = [] (const std::vector<float>& x, size_t a, size_t b)
+    {   // kirkkaus: erotuksen energia / signaalin energia
+        double d = 0, s = 0;
+        for (size_t i = a + 1; i < b; ++i) { const double df = x[i] - x[i - 1]; d += df * df; s += (double) x[i] * x[i]; }
+        return d / (s + 1e-12);
+    };
+    auto peakFreq = [] (const std::vector<float>& x, double lo, double hi, double step)
+    {
+        double best = 0, bf = 0;
+        for (double f = lo; f < hi; f += step)
+        {
+            double re = 0, im = 0;
+            for (size_t i = 12000; i < x.size(); ++i) { re += x[i] * std::cos (2 * kPi * f * (double) i / 48000); im += x[i] * std::sin (2 * kPi * f * (double) i / 48000); }
+            if (re * re + im * im > best) { best = re * re + im * im; bf = f; }
+        }
+        return bf;
+    };
+    Params inst; inst.instrument = 1.0f; inst.detune = 0.3f; inst.hive = 0; inst.anger = 0; inst.attack = 0.002f; inst.spring = 0; inst.bright = 1.0f;
+    { // suodin leikkaa ylätaajuudet
+        Params q = inst; q.cutoff = 400.0f; q.reso = 0.1f;
+        const double open = hfRatio (renderP (inst, 45, 1.0), 12000, 48000), shut = hfRatio (renderP (q, 45, 1.0), 12000, 48000);
+        const double db = 10 * std::log10 (shut / open);
+        const bool ok = db < -12.0; if (! ok) ++fails;
+        std::printf ("%s suodin 400 Hz: kirkkaus %.1f dB (auki = 0)\n", ok ? "  ok  " : "  FAIL", db);
+    }
+    { // suodinverho: alku kirkkaampi kuin loppu
+        Params q = inst; q.cutoff = 200.0f; q.envAmt = 0.8f; q.fAttack = 0.002f; q.fDecay = 0.15f; q.fSustain = 0.0f;
+        auto x = renderP (q, 45, 1.0);
+        const double early = hfRatio (x, 200, 2400), late = hfRatio (x, 30000, 48000);
+        const double db = 10 * std::log10 (early / late);
+        const bool ok = db > 10.0; if (! ok) ++fails;
+        std::printf ("%s suodinverho: alku %.1f dB kirkkaampi kuin loppu\n", ok ? "  ok  " : "  FAIL", db);
+    }
+    { // suodin ohitettu, kun auki ja verho 0: täsmälleen sama kuin ennen
+        Params q = inst; q.reso = 0.9f; q.drive = 1.0f;
+        auto a = renderP (inst, 45, 0.5), b = renderP (q, 45, 0.5);
+        const bool ok = a == b; if (! ok) ++fails;
+        std::printf ("%s suodin auki = ohitus (bittitarkka)\n", ok ? "  ok  " : "  FAIL");
+    }
+    { // lajien vire: pesässä luonnollinen, instrumentissa nuotissa
+        Params q; q.density = 1; q.detune = 0.0f; q.anger = 0.0f; q.hive = 0; q.flight = 0.0f; q.attack = 0.002f; q.spring = 0; q.species1 = 1;
+        const double fh = peakFreq (renderP (q, 57, 1.0), 100, 180, 0.5);
+        bool ok = std::abs (fh - 220.0 * std::pow (2.0, -0.75)) < 4.0; if (! ok) ++fails;
+        std::printf ("%s kimalainen pesässä: %.1f Hz (odotus %.1f)\n", ok ? "  ok  " : "  FAIL", fh, 220.0 * std::pow (2.0, -0.75));
+        Params r = inst; r.detune = 0.1f; r.species1 = 2;
+        const double fi = peakFreq (renderP (r, 57, 1.0), 200, 240, 0.25);
+        ok = std::abs (fi - 220.0) < 1.5; if (! ok) ++fails;
+        std::printf ("%s ampiainen instrumentissa: %.2f Hz (A3 = 220)\n", ok ? "  ok  " : "  FAIL", fi);
+    }
+    { // kuningatar piippaa: tööttejä ja taukoja
+        Params q; q.density = 1; q.species1 = 6; q.hive = 0; q.attack = 0.002f; q.spring = 0; q.flight = 0;
+        auto x = renderP (q, 57, 8.0);
+        std::vector<double> fr; double mx = 0;
+        for (size_t i = 0; i + 480 <= x.size(); i += 480) { double e = 0; for (size_t k = i; k < i + 480; ++k) e += (double) x[k] * x[k]; fr.push_back (e); mx = std::max (mx, e); }
+        int quiet = 0; for (double e : fr) quiet += e < mx * 1e-3;
+        const double share = (double) quiet / (double) fr.size();
+        const bool ok = share > 0.15 && share < 0.85; if (! ok) ++fails;
+        std::printf ("%s kuningatar: hiljaisia jaksoja %.0f %% (piippaus)\n", ok ? "  ok  " : "  FAIL", share * 100);
+    }
+    { // morfi: päät täsmäävät ja liuku on jatkuva
+        Params a, b; b.cutoff = 300; b.density = 5; b.species1 = 6; b.attack = 2.0f;
+        auto m0 = lerpParams (a, b, 0.0f), m1 = lerpParams (a, b, 1.0f), mh = lerpParams (a, b, 0.5f);
+        const bool ok = m0.cutoff == a.cutoff && std::abs (m1.cutoff - b.cutoff) < 0.01f && m1.density == 5 && m1.species1 == 6
+                        && mh.cutoff > 2000 && mh.cutoff < 3000 && mh.species1 == 6;
+        if (! ok) ++fails;
+        std::printf ("%s morfi: päät ja puoliväli (cutoff %.0f Hz)\n", ok ? "  ok  " : "  FAIL", mh.cutoff);
+    }
+    { // morfidemot: liukusäädin pesästä instrumenttiin 10 sekunnissa
+        for (const auto& pr : ps)
+        {
+            if (! pr.morph) continue;
+            Engine e; e.prepare (48000); const int N = 12 * 48000; std::vector<float> L ((size_t) N), R ((size_t) N);
+            bool first = true;
+            for (int i = 0; i < N; i += 64)
+            {
+                const float x = std::clamp (((float) i / 48000.0f - 1.0f) / 9.0f, 0.0f, 1.0f);
+                Params p = lerpParams (pr.p, pr.b, x); p.instrument = x; e.setParams (p);
+                if (first) { e.prepare (48000); first = false; for (int n : { 45, 52, 57 }) e.noteOn (n, 0.8f); }
+                if (i == (int) (4.0 * 48000) || i == (int) (8.0 * 48000)) { for (int n : { 45, 52, 57 }) e.noteOff (n); }
+                if (i == (int) (4.2 * 48000) || i == (int) (8.2 * 48000)) { for (int n : { 43, 50, 59 }) e.noteOn (n, 0.8f); }
+                e.render (&L[(size_t) i], &R[(size_t) i], 64);
+            }
+            float pk = 0; bool fin = true; for (int i = 0; i < N; ++i) { pk = std::max (pk, std::abs (L[(size_t) i])); fin &= std::isfinite (L[(size_t) i]); }
+            const bool ok = fin && pk < 1.0f && pk > 0.05f; if (! ok) ++fails;
+            std::printf ("%s morfiliuku %-32s huippu %.2f\n", ok ? "  ok  " : "  FAIL", pr.file, pk);
+            if (! dir.empty()) wav (dir + "/liuku_" + pr.file + ".wav", L, R, 48000);
+        }
+    }
     { // stressi: 6 ääntä, 24 mehiläistä, vihainen, kuulokkeet
         Params p; p.density = 24; p.anger = 1; p.flight = 1; p.binaural = true; p.hive = 1; p.distance = 0; p.inside = 1; p.bright = 1;
         std::vector<Ev> ev; for (int i = 0; i < 6; ++i) ev.push_back ({ 0.05 + 0.1 * i, 40 + 7 * i, 1.0f, true });

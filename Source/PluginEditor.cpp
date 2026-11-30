@@ -53,6 +53,11 @@ PesaLook::PesaLook()
     setColour (TooltipWindow::backgroundColourId, Colour (0xf0140e05));
     setColour (TooltipWindow::textColourId, cream);
     setColour (TooltipWindow::outlineColourId, amber);
+    setColour (TextButton::buttonColourId, waxHi);
+    setColour (TextButton::buttonOnColourId, amber);
+    setColour (TextButton::textColourOffId, cream);
+    setColour (TextButton::textColourOnId, wax);
+    setColour (ComboBox::buttonColourId, waxHi);
 }
 
 Label* PesaLook::createSliderTextBox (Slider& s)
@@ -126,9 +131,17 @@ void PesaLook::drawToggleButton (Graphics& g, ToggleButton& b, bool over, bool)
     g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
     g.setColour (on ? amber : amber.withAlpha (0.5f));
     g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.2f);
-    // kuulokkeiden kuva
     const auto c = Point<float> (r.getX() + 18.0f, r.getCentreY());
     g.setColour (on ? wax : cream);
+    if (b.getButtonText() != "KUULOKKEET")
+    {   // morfi-kytkin: kaksi kennoa ja nuoli
+        g.fillPath (hexagon ({ c.x - 6.0f, c.y }, 5.0f));
+        g.strokePath (hexagon ({ c.x + 8.0f, c.y }, 5.0f), PathStrokeType (1.5f));
+        g.setFont (FontOptions (13.0f, Font::bold));
+        g.drawText (b.getButtonText(), r.withTrimmedLeft (34.0f), Justification::centredLeft);
+        return;
+    }
+    // kuulokkeiden kuva
     Path hp; hp.addCentredArc (c.x, c.y + 2.0f, 8.0f, 8.0f, 0.0f, -MathConstants<float>::halfPi, MathConstants<float>::halfPi, true);
     g.strokePath (hp, PathStrokeType (2.0f));
     g.fillRoundedRectangle (c.x - 10.0f, c.y, 4.5f, 8.0f, 1.5f);
@@ -196,11 +209,117 @@ PesaEditor::PesaEditor (PesaProcessor& p) : AudioProcessorEditor (p), proc (p), 
     knob (id::tune, "Viritys", u8 ("Puolisävelinä. Luonnollinen mehiläinen surisee noin A3:n (220 Hz) kohdalla."));
     knob (id::volume, "Voimakkuus", "");
 
+    // --- lajit
+    for (auto* cb : { &species1Box, &species2Box })
+    {
+        cb->addItemList (speciesNames(), 1);
+        addAndMakeVisible (*cb);
+    }
+    species1Box.setTooltip (u8 ("Parven päälaji. Kimalainen: matala ja raskas. Ampiainen: ohut ja hermostunut. "
+                                "Herhiläinen: syvä ja uhkaava. Hyttynen: korkea vinkuna korvan juuressa. "
+                                "Kärpänen: sahaa ja laskeutuu välillä. Kuningatar: piippaa (pitkä tööt ja lyhyiden töötien sarja), "
+                                "joka toinen vastaa kvaakkimalla. Instrumentin puolella lajien vireet pyöristyvät oktaaveihin."));
+    species2Box.setTooltip (u8 ("Toinen laji. Sekoitus kertoo, kuinka suuri osa parvesta on tätä lajia."));
+    species1Att = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, id::species1, species1Box);
+    species2Att = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, id::species2, species2Box);
+    knob (id::mix, "Sekoitus", u8 ("Kuinka suuri osa parvesta on lajia 2 (0 = vain laji 1, 100 % = vain laji 2)."));
+
+    // --- suodin
+    knob (id::cutoff, "Suodin", u8 ("Alipäästösuotimen rajataajuus (4-napainen, kirjaston Villapaita). Täysin auki ja Verho 0 = suodin ohitetaan."));
+    knob (id::reso, "Resonanssi", u8 ("Suotimen resonanssi. Ylhäällä suodin laulaa ja lopulta soi itsekseen."));
+    knob (id::drive, "Ajo", u8 ("Suotimen sisääntulon vahvistus: pienellä siisti, isolla pureva ja villainen."));
+    knob (id::envAmt, "Verho", u8 ("Suodinverhon määrä, ±6 oktaavia. Negatiivinen sulkee suodinta iskun aikana."));
+    knob (id::keytrack, "Seuranta", u8 ("Seuraako rajataajuus soitettua nuottia (100 % = täysin, keskipiste C4)."));
+    knob (id::fAttack, "A", u8 ("Suodinverhon attack."));
+    knob (id::fDecay, "D", u8 ("Suodinverhon decay."));
+    knob (id::fSustain, "S", u8 ("Suodinverhon sustain."));
+    knob (id::fRelease, "R", u8 ("Suodinverhon release."));
+
+    // --- morfi
+    morphOn.setTooltip (u8 ("Morfi: Pesä-instrumentti-liukusäädin vie kaikki nupit pesäpään tilasta instrumenttipään tilaan. "
+                            "Tallenna päät ensin (TALLENNA PESÄ / TALLENNA INSTR.). Morfin ollessa päällä nupit himmenevät ja "
+                            "hunajapiste näyttää todellisen arvon. Tallentamaton pää käyttää nuppien omia arvoja."));
+    morphOnAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, id::morph, morphOn);
+    addAndMakeVisible (morphOn);
+    storeA.setTooltip (u8 ("Tallenna nykyiset nupit morfin pesäpääksi."));
+    storeB.setTooltip (u8 ("Tallenna nykyiset nupit morfin instrumenttipääksi."));
+    recallA.setTooltip (u8 ("Hae pesäpään tila nuppeihin (esim. muokataksesi sitä)."));
+    recallB.setTooltip (u8 ("Hae instrumenttipään tila nuppeihin (esim. muokataksesi sitä)."));
+    storeA.onClick = [this] { proc.storeEnd (0); updateMorphUi(); };
+    storeB.onClick = [this] { proc.storeEnd (1); updateMorphUi(); };
+    recallA.onClick = [this] { proc.recallEnd (0); };
+    recallB.onClick = [this] { proc.recallEnd (1); };
+    for (auto* b : { &storeA, &recallA, &storeB, &recallB }) addAndMakeVisible (*b);
+
     sendLookAndFeelChange();
-    setSize (1140, 640);
+    setSize (1140, 860);
+    updateMorphUi();
+    startTimerHz (20);
 }
 
-PesaEditor::~PesaEditor() { setLookAndFeel (nullptr); }
+void PesaEditor::updateMorphUi()
+{
+    shownA = proc.hasEnd (0); shownB = proc.hasEnd (1);
+    recallA.setEnabled (shownA); recallB.setEnabled (shownB);
+    storeA.setColour (TextButton::buttonColourId, shownA ? amber.withAlpha (0.45f) : waxHi);
+    storeB.setColour (TextButton::buttonColourId, shownB ? amber.withAlpha (0.45f) : waxHi);
+}
+
+void PesaEditor::timerCallback()
+{
+    const bool on = proc.apvts.getRawParameterValue (mh::id::morph)->load() > 0.5f;
+    if (on != shownMorph)
+    {
+        shownMorph = on;
+        for (const auto& [pid, k] : byId) if (mh::morphIdsContain (pid.toRawUTF8())) k->slider.setAlpha (on ? 0.5f : 1.0f);
+        species1Box.setAlpha (on ? 0.5f : 1.0f); species2Box.setAlpha (on ? 0.5f : 1.0f);
+        repaint();
+    }
+    if (proc.hasEnd (0) != shownA || proc.hasEnd (1) != shownB) updateMorphUi();
+    if (presetBox.getSelectedId() != proc.getCurrentProgram() + 1) presetBox.setSelectedId (proc.getCurrentProgram() + 1, dontSendNotification);
+    if (! on) return;
+    bool changed = false;
+    for (const auto& [pid, k] : byId)
+    {
+        const float v = proc.morphedValue (pid.toRawUTF8());
+        if (std::isnan (v)) continue;
+        auto& old = shownVals[pid];
+        if (std::abs (v - old) > 1e-4f * (1.0f + std::abs (v))) { old = v; changed = true; }
+    }
+    if (changed) repaint();
+}
+
+// morfin todellinen arvo: hunajapiste nupin kehällä
+void PesaEditor::paintOverChildren (Graphics& g)
+{
+    if (! shownMorph) return;
+    for (const auto& [pid, k] : byId)
+    {
+        const float v = proc.morphedValue (pid.toRawUTF8());
+        if (std::isnan (v)) continue;
+        auto& sl = k->slider;
+        const auto rp = sl.getRotaryParameters();
+        const double prop = jlimit (0.0, 1.0, sl.valueToProportionOfLength (v));
+        const auto kb = sl.getBounds().toFloat().withTrimmedBottom (16.0f);   // tekstilaatikko alla
+        const auto c = kb.getCentre();
+        const float r = jmin (kb.getWidth(), kb.getHeight()) * 0.5f - 3.0f;
+        const float ang = rp.startAngleRadians + (float) prop * (rp.endAngleRadians - rp.startAngleRadians);
+        const auto q = c.getPointOnCircumference (r - 2.0f, ang);
+        g.setColour (wax);
+        g.fillEllipse (q.x - 6.0f, q.y - 6.0f, 12.0f, 12.0f);
+        g.setColour (honey.brighter (0.3f));
+        g.fillEllipse (q.x - 4.5f, q.y - 4.5f, 9.0f, 9.0f);
+        // todellinen arvo nupin oman arvon päälle
+        const auto tb = sl.getBounds().removeFromBottom (16).toFloat().reduced (4.0f, 0.0f);
+        g.setColour (wax);
+        g.fillRoundedRectangle (tb, 4.0f);
+        g.setColour (honey.brighter (0.3f));
+        g.setFont (FontOptions (11.5f, Font::bold));
+        g.drawText (sl.getTextFromValue (v), tb, Justification::centred);
+    }
+}
+
+PesaEditor::~PesaEditor() { stopTimer(); setLookAndFeel (nullptr); }
 
 Rectangle<int> PesaEditor::section (Rectangle<int> r, const String& title)
 {
@@ -264,33 +383,61 @@ void PesaEditor::resized()
     using namespace mh;
     sections.clear();
     auto K = [this] (const char* pid) { return byId[pid]; };
-    presetBox.setBounds (getWidth() - 270, 20, 250, 30);
+    presetBox.setBounds (getWidth() - 300, 20, 280, 30);
     swarm.setBounds (16, 80, 420, getHeight() - 96);
 
-    auto right = getLocalBounds().withTrimmedLeft (452).withTrimmedTop (80).reduced (0, 0).withTrimmedRight (16).withTrimmedBottom (16);
-    auto mr = section (right.removeFromTop (96), mh::u8 ("PESÄ ↔ INSTRUMENTTI"));
-    morph.setBounds (mr.withTrimmedTop (24).withHeight (40));
-    right.removeFromTop (10);
-    const int kh = 100, rowH = 140;
-    auto row = right.removeFromTop (rowH);
+    auto right = getLocalBounds().withTrimmedLeft (452).withTrimmedTop (80).withTrimmedRight (16).withTrimmedBottom (16);
+    const int kh = 100, rowH = 150, gap = 8;
+    auto mr = section (right.removeFromTop (126), mh::u8 ("PESÄ ↔ INSTRUMENTTI"));
+    morph.setBounds (mr.removeFromTop (44).withTrimmedTop (20));
     {
-        auto r = section (row, "PARVI");
+        auto br = mr.withTrimmedTop (6).withHeight (32);
+        morphOn.setBounds (br.removeFromLeft (120));
+        br.removeFromLeft (10);
+        const int w = (br.getWidth() - 20) / 2;
+        auto a = br.removeFromLeft (w);
+        recallA.setBounds (a.removeFromRight (56).reduced (2));
+        storeA.setBounds (a.reduced (2));
+        br.removeFromLeft (20);
+        recallB.setBounds (br.removeFromRight (56).reduced (2));
+        storeB.setBounds (br.reduced (2));
+    }
+    right.removeFromTop (gap);
+    {
+        auto r = section (right.removeFromTop (rowH), "PARVI");
         placeRow (r.withHeight (kh + 18), { K (id::density), K (id::anger), K (id::flight), K (id::distance) });
     }
-    right.removeFromTop (10);
-    row = right.removeFromTop (rowH);
+    right.removeFromTop (gap);
     {
-        auto r = section (row, mh::u8 ("ÄÄNI"));
+        auto row = right.removeFromTop (rowH);
+        auto r = section (row.removeFromLeft (row.getWidth() / 2 - 4), "LAJIT");
+        auto combos = r.removeFromLeft (r.getWidth() - 100);
+        combos = combos.withSizeKeepingCentre (combos.getWidth() - 8, 72);
+        species1Box.setBounds (combos.removeFromTop (30));
+        combos.removeFromTop (12);
+        species2Box.setBounds (combos.removeFromTop (30));
+        placeRow (r.withHeight (kh + 18), { K (id::mix) });
+        row.removeFromLeft (8);
+        r = section (row, mh::u8 ("ÄÄNI"));
         placeRow (r.withHeight (kh + 18), { K (id::detune), K (id::bright), K (id::attack), K (id::release) });
     }
-    right.removeFromTop (10);
-    row = right;
+    right.removeFromTop (gap);
     {
-        auto r = section (row.removeFromLeft (row.getWidth() / 2 - 5), mh::u8 ("PESÄ"));
+        auto row = right.removeFromTop (rowH);
+        auto r = section (row.removeFromLeft (row.getWidth() * 5 / 9 - 4), "SUODIN");
+        placeRow (r.withHeight (kh + 18), { K (id::cutoff), K (id::reso), K (id::drive), K (id::envAmt), K (id::keytrack) });
+        row.removeFromLeft (8);
+        r = section (row, "SUODINVERHO");
+        placeRow (r.withHeight (kh + 18), { K (id::fAttack), K (id::fDecay), K (id::fSustain), K (id::fRelease) });
+    }
+    right.removeFromTop (gap);
+    {
+        auto row = right;
+        auto r = section (row.removeFromLeft (row.getWidth() / 2 - 4), mh::u8 ("PESÄ"));
         auto ph = r.removeFromRight (150);
         phones.setBounds (ph.withSizeKeepingCentre (146, 34).translated (0, 6));
         placeRow (r.withHeight (kh + 18), { K (id::hive), K (id::inside) });
-        row.removeFromLeft (10);
+        row.removeFromLeft (8);
         r = section (row, "ULOS");
         placeRow (r.withHeight (kh + 18), { K (id::width), K (id::spring), K (id::tune), K (id::volume) });
     }

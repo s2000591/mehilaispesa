@@ -100,11 +100,35 @@ int main (int argc, char** argv)
         const float f = b.apvts.getRawParameterValue (mh::id::anger)->load();
         check (std::abs (f - 0.8f) < 0.01f, String::formatted ("tila: vihaisuus %.2f", f));
     }
+    { // morfi: päät tallentuvat tilaan ja liukusäädin vie niiden välillä
+        PesaProcessor a, b;
+        auto setP = [] (PesaProcessor& p, const char* pid, float real) { auto* rp = p.apvts.getParameter (pid); rp->setValueNotifyingHost (rp->convertTo0to1 (real)); };
+        setP (a, mh::id::cutoff, 20000.0f); a.storeEnd (0);
+        setP (a, mh::id::cutoff, 300.0f); a.storeEnd (1);
+        setP (a, mh::id::morph, 1.0f); setP (a, mh::id::instrument, 1.0f);
+        MemoryBlock mb; a.getStateInformation (mb); b.setStateInformation (mb.getData(), (int) mb.getSize());
+        const float c1 = b.engineParams().cutoff;
+        setP (b, mh::id::instrument, 0.0f);
+        const float c0 = b.engineParams().cutoff;
+        check (b.hasEnd (0) && b.hasEnd (1) && std::abs (c1 - 300.0f) < 1.0f && c0 > 19000.0f,
+               String::formatted ("morfi tilassa: instrumenttipää %.0f Hz, pesäpää %.0f Hz", c1, c0));
+        setP (b, mh::id::morph, 0.0f);
+        check (std::abs (b.engineParams().cutoff - 300.0f) < 1.0f, "morfi pois: nupin oma arvo");
+    }
+    { // vanha tila (ilman uusia säätimiä) latautuu oletuksin: suodin auki, laji mehiläinen
+        PesaProcessor p;
+        auto xml = std::make_unique<XmlElement> ("PARAMS");
+        auto* e = xml->createNewChildElement ("PARAM"); e->setAttribute ("id", "anger"); e->setAttribute ("value", 0.7);
+        MemoryBlock mb; AudioProcessor::copyXmlToBinary (*xml, mb); p.setStateInformation (mb.getData(), (int) mb.getSize());
+        const auto ep = p.engineParams();
+        check (ep.cutoff >= 19999.0f && ep.species1 == 0 && std::abs (ep.anger - 0.7f) < 0.01f, "vanha tila: oletukset kunnossa");
+    }
     {
         PesaProcessor proc;
         std::unique_ptr<AudioProcessorEditor> ed (proc.createEditor());
         // soita parvi hetki, jotta näkymässä on mehiläisiä
-        proc.setCurrentProgram (3);
+        proc.setCurrentProgram (20);   // morfipreset: hunajapisteet näkyvät
+        if (auto* rp = proc.apvts.getParameter (mh::id::instrument)) rp->setValueNotifyingHost (0.6f);
         if (auto* rp = proc.apvts.getParameter (mh::id::binaural)) rp->setValueNotifyingHost (1.0f);
         render (proc, { { 0.05, 57, 100, true }, { 0.05, 64, 100, true } }, 2.0);
         if (auto* pe = dynamic_cast<PesaEditor*> (ed.get())) pe->pollNow();

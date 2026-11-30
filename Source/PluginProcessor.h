@@ -38,6 +38,14 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     mh::Params engineParams() const { return readParams(); }
 
+    // Morfi: säädintilat pesä- (0) ja instrumenttipäässä (1), todellisina arvoina. NaN = ei tallennettu
+    // (silloin käytetään nupin omaa arvoa).
+    void storeEnd (int end);               // nykyiset nupit -> pää
+    void recallEnd (int end);              // pää -> nupit
+    bool hasEnd (int end) const;
+    // käyttöliittymälle: säätimen todellinen (morfattu) arvo, NaN jos morfi pois tai säädin ei morfaudu
+    float morphedValue (const char* pid) const;
+
     // parvinäkymälle: mehiläisten paikat (äänisäie kirjoittaa, editori lukee)
     static constexpr int kShow = 160;
     std::array<std::atomic<float>, kShow> swarmX {}, swarmY {}, swarmL {};
@@ -45,6 +53,15 @@ public:
 
 private:
     mh::Params readParams() const;
+    int indexOf (const char* pid) const;
+    float raw (const char* pid) const;
+
+    std::array<std::atomic<float>*, mh::kMorphN> rawPtr {};
+    std::atomic<float>* rawInstrument = nullptr;
+    std::atomic<float>* rawBinaural = nullptr;
+    std::atomic<float>* rawMorph = nullptr;
+    std::array<std::array<std::atomic<float>, mh::kMorphN>, 2> ends;
+    std::array<std::atomic<float>, mh::kMorphN> shown;   // viimeisin morfattu arvo (UI lukee)
 
     mh::Engine engine;
     kh::SafetyChain safety;

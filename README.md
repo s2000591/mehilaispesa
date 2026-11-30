@@ -9,18 +9,37 @@ Jokainen nuotti synnyttää parven (1–24 mehiläistä). Jokainen mehiläinen o
 (polyBLEP-saha + kapea pulssi, siipien lyöntitaajuus ≈ nuotin taajuus), joka lentää omaa reittiään
 kuulijan ympärillä. Etäisyys vaimentaa ja tummentaa (ilman vaimennus), liike tekee dopplerin.
 
-Ääniketju: parvi (6 nuottia × enintään 24 mehiläistä) + taustapesä → tilaääni (stereo tai binauraalinen)
-→ DC-esto → jousikaiku (kirjaston `kfx::Spring`) → turvaketju
+Ääniketju: parvi (6 nuottia × enintään 24 mehiläistä) → tilaääni (stereo tai binauraalinen) → nuottikohtainen
+alipäästö ja suodinverho → + taustapesä → DC-esto → jousikaiku (kirjaston `kfx::Spring`) → turvaketju
 
 ## Säätimet
 
 | Osio | Säätimet | Selitys |
 |---|---|---|
-| Pesä ↔ Instrumentti | liukusäädin | **Pesä**: mehiläiset surisevat omilla vireillään (hajonta noin oktaavin kolmannes), lepattavat ja lentävät ympärilläsi. **Instrumentti**: vireet järjestyvät tasavälein soitetun nuotin ympärille kuten supersawissa (keskellä tiheämmin, kuten JP-8000:ssa), lento pysähtyy ja parvi asettuu eteesi kaareksi. Välissä parvi laulaa nuottia, mutta huojuu ja lentää vielä |
+| Pesä ↔ Instrumentti | liukusäädin, Morfi, Tallenna/Hae | **Pesä**: mehiläiset surisevat omilla vireillään (hajonta noin oktaavin kolmannes), lepattavat ja lentävät ympärilläsi. **Instrumentti**: vireet järjestyvät tasavälein soitetun nuotin ympärille kuten supersawissa (keskellä tiheämmin, kuten JP-8000:ssa), lento pysähtyy ja parvi asettuu eteesi kaareksi. Välissä parvi laulaa nuottia, mutta huojuu ja lentää vielä |
+| Morfi | kytkin ja päät | Kun **Morfi** on päällä, liukusäädin vie myös kaikki nupit pesäpään tilasta instrumenttipään tilaan. **Tallenna pesä / Tallenna instr.** tallentaa nykyiset nupit kyseiseksi pääksi, **Hae** palauttaa pään nuppeihin muokattavaksi. Morfin aikana nupit himmenevät ja hunajapiste kehällä (ja keltainen luku) näyttää todellisen arvon. Ajat ja taajuudet morfautuvat logaritmisesti, Tiheys ja lajit vaihtuvat puolivälissä. Tallentamaton pää käyttää nuppien omia arvoja |
 | Parvi | Tiheys, Vihaisuus, Lento, Etäisyys | **Tiheys** = mehiläisiä nuottia kohti (instrumentissa supersawin äänten määrä). **Vihaisuus**: korkeampi ja kireämpi surina, nopeampi lento, lepatus ja syöksyt kohti päätä (ohi korvan). Instrumentin puolella vire alkaa vapista. **Lento** = nopeus ja vilkkaus. **Etäisyys** = korvan juuresta metrien päähän |
 | Ääni | Hajonta, Kirkkaus, Attack, Release | **Hajonta**: pesässä vireiden hajonta, instrumentissa supersawin detune. **Attack** = kuinka nopeasti parvi saapuu (se lentää paikalle kauempaa) |
+| Lajit | Laji 1, Laji 2, Sekoitus | Ks. alla. **Sekoitus** = kuinka suuri osa parvesta on lajia 2 |
+| Suodin | Suodin, Resonanssi, Ajo, Verho, Seuranta | Jokaisella nuotilla oma 4-napainen alipäästö (kirjaston Villapaita). **Verho** = suodinverhon määrä ±6 oktaavia, **Seuranta** = cutoff seuraa nuottia (keskipiste C4). Täysin auki ja Verho 0 = suodin ohitetaan kokonaan (vanhat soundit bittitarkasti ennallaan) |
+| Suodinverho | A, D, S, R | Nuottikohtainen ADSR |
 | Pesä | Taustapesä, Sisällä, Kuulokkeet | **Taustapesä** = jatkuva pesän humina, joka soi ilman nuottejakin: 16 kaukaista mehiläistä ja kaistanpäästetty kohina, joka sykkii hitaasti. **Sisällä**: 0 = pesän vieressä (pesä edessä, ilmava), 1 = pesän sisällä (joka puolella, tumma ja resonoiva). **Kuulokkeet** = binauraalinen tila |
 | Ulos | Leveys, Kaiku, Viritys, Voimakkuus | Luonnollinen mehiläinen surisee noin A3:n (220 Hz) kohdalla |
+
+**Lajit:**
+
+| Laji | Vire pesässä | Luonne |
+|---|---|---|
+| Mehiläinen | nuotti (A3 ≈ luonnollinen) | alkuperäinen |
+| Kimalainen | −¾ okt | matala, raskas ja hidas, paksu pyöreä surina |
+| Ampiainen | +⅓ okt | ohut, terävä pulssi, hermostunut sahaava lento, paljon lepatusta |
+| Herhiläinen | −1,2 okt | syvä ja uhkaava, isompi ja kovempi |
+| Hyttynen | +1,4 okt | lähes siniaalto, hakeutuu korvan juureen (kuulokkeilla ärsyttävä) |
+| Kärpänen | −⅙ okt | sahaa sinne tänne ja laskeutuu välillä hetkeksi (hiljenee ja istuu) |
+| Kuningatar | +0,9 okt | piippaa (queen piping): pitkä tööt ja 3–8 lyhyen töötin sarja, jotka nousevat hieman. Joka toinen kuningatar vastaa kvaakkimalla: matalampia lyhyitä kvaakkuja |
+
+Instrumentin puolella lajien vireet pyöristyvät lähimpään oktaaviin, joten parvi pysyy sävelessä, ja
+kuningattarien piippaus ja kärpästen laskeutumiset sulautuvat jatkuvaksi ääneksi.
 
 **Kuulokkeet (binauraalinen):** jokaiselle mehiläiselle lasketaan korvien välinen aikaero
 (Woodworthin kaava, enintään ~0,66 ms), pään varjo (kauempi korva hiljaisempi ja tummempi) ja takaa
@@ -44,6 +63,18 @@ ovat 0,5, 1,5 ja 3 metrin kohdalla.
 | 7 | Vihainen supersaw | `samples/07_vihainen_supersaw.mp3` |
 | 8 | Hunajapadi | `samples/08_hunajapadi.mp3` |
 | 9 | Kuningatar | `samples/09_kuningatar.mp3` |
+| 10 | Kimalaisniitty | `samples/10_kimalaisniitty.mp3` |
+| 11 | Ampiaisten pesä | `samples/11_ampiaisten_pesa.mp3` |
+| 12 | Herhiläinen | `samples/12_herhilainen.mp3` |
+| 13 | Hyttynen yöllä | `samples/13_hyttynen.mp3` (kokeile kuulokkeilla) |
+| 14 | Kärpänen ikkunassa | `samples/14_karpanen.mp3` |
+| 15 | Kuningatar piippaa | `samples/15_kuningatar_piippaa.mp3` |
+| 16 | Sekaparvi | `samples/16_sekaparvi.mp3` (mehiläisiä ja 30 % ampiaisia) |
+| 17 | Kimalaisbasso | `samples/17_kimalaisbasso.mp3` |
+| 18 | Suodatettu supersaw | `samples/18_suodatettu_supersaw.mp3` |
+| 19 | Hunajasweep | `samples/19_hunajasweep.mp3` |
+| 20 | Morfi: pesästä soittimeksi | `samples/liuku_morfi_pesasta_soittimeksi.mp3` (liukusäädin 0 → 1 kymmenessä sekunnissa) |
+| 21 | Morfi: ampiaisista kuningattariin | `samples/liuku_morfi_ampiaisista_kuningattariin.mp3` |
 
 Kuulokkeilla kuunneltavaksi: `samples/10_kuulokkeet_ohilentaja.mp3` ja `samples/11_kuulokkeet_pesan_sisalla.mp3` (binauraalinen).
 
@@ -67,6 +98,5 @@ g++ -O2 -std=c++17 -Ilib/kirjasto/include tools/render.cpp -o render && ./render
 
 ## Ideoita myöhemmäksi
 
-- Ampiaiset ja kimalaiset (eri koko = eri vire ja lentotapa)
 - Parvi seuraa hiirtä parvinäkymässä
-- Kuningattaren "piippaus" (queen piping) erillisenä äänenä
+- Lajit eri väreillä parvinäkymässä
