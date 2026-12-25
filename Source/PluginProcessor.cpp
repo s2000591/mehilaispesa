@@ -143,9 +143,9 @@ void PesaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         engine.render (L + cursor, R + cursor, total - cursor);
 
     {
-        float xs[kShow], ys[kShow], ls[kShow];
-        const int n = engine.snapshot (xs, ys, ls, kShow);
-        for (int i = 0; i < n; ++i) { swarmX[(size_t) i].store (xs[i]); swarmY[(size_t) i].store (ys[i]); swarmL[(size_t) i].store (ls[i]); }
+        float xs[kShow], ys[kShow], ls[kShow], as[kShow];
+        const int n = engine.snapshot (xs, ys, ls, kShow, as);
+        for (int i = 0; i < n; ++i) { swarmX[(size_t) i].store (xs[i]); swarmY[(size_t) i].store (ys[i]); swarmL[(size_t) i].store (ls[i]); swarmA[(size_t) i].store (as[i]); }
         swarmN.store (n);
     }
     safety.process (L, R, total);
@@ -219,9 +219,9 @@ void PesaProcessor::setStateInformation (const void* data, int sizeInBytes)
                 }
             if (state.hasProperty ("uiScale"))
                 uiScale.store ((double) state["uiScale"]);
-            // 0.3.0: puuttuvat uudet parametrit nollaan myös silloin, kun tämän
+            // 0.3.x: puuttuvat uudet parametrit nollaan myös silloin, kun tämän
             // instanssin aiempi preset käytti parven uusia toimintoja.
-            for (const auto* pid : { mh::id::flock, mh::id::sync, mh::id::cavity, mh::id::wings })
+            for (const auto* pid : { mh::id::flock, mh::id::sync, mh::id::cavity, mh::id::wings, mh::id::emergence })
             {
                 if (! state.getChildWithProperty ("id", juce::String (pid)).isValid())
                 {

@@ -3,6 +3,7 @@
 #include "Presets.h"
 #include "SafetyChain.h"
 #include <filesystem>
+#include <initializer_list>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -15,17 +16,20 @@ using Audio = std::vector<float>;
 void silence(Audio& out, double sec) { out.resize(out.size() + 2 * static_cast<size_t>(sec * rate), 0); }
 
 template<class Automate>
-void segment(Audio& out, mh::Params p, double seconds, Automate automate, bool diagnostics = false) {
+void segment(Audio& out, mh::Params p, double seconds, Automate automate, bool diagnostics = false, std::initializer_list<int> notes = {57}) {
     auto engine = std::make_unique<mh::Engine>();
     kh::SafetyChain safety;
     p.binaural = true; engine->setParams(p); engine->prepare(rate); safety.prepare(rate);
-    engine->noteOn(57, 0.8f); // yksi pidetty testitaajuus, ei musiikkia
+    for(int note:notes)engine->noteOn(note,0.8f); // pidetyt testitaajuudet, ei musiikkia
     int total = static_cast<int>(seconds * rate);
     for (int i = 0; i < total; i += chunk) {
         const double t = double(i) / rate;
         auto q = automate(p, t); q.binaural = true; engine->setParams(q);
         if (diagnostics && i % rate == 0) std::cout << t << " s: R=" << engine->meanCoherence()
-                                                   << ", queen replies=" << engine->queenReplies() << '\n';
+                                                   << ", queen replies=" << engine->queenReplies()
+                                                   << ", R2=" << engine->meanCoherence(2) << ", alarm=" << engine->meanAlarm()
+                                                   << ", fatigue=" << engine->meanFatigue() << ", transmitted=" << engine->propagatedAlarms()
+                                                   << ", crossHz=" << engine->meanCrossPull() << '\n';
         float l[chunk], r[chunk]; int n = std::min(chunk, total - i);
         engine->render(l,r,n); safety.process(l,r,n);
         for (int j = 0; j < n; ++j) {
@@ -55,6 +59,38 @@ int main(int argc,char** argv) {
     std::filesystem::create_directories(dir);
     std::vector<std::pair<std::string,Audio>> clips;
     auto next=[&](const char* name)->Audio&{clips.emplace_back(name,Audio{});std::cout << name << '\n';return clips.back().second;};
+    if(argc>2 && std::string(argv[2])=="emergence")
+    {
+        {
+            auto& a=next("06-vastavaiheet");
+            auto p=mh::presets()[28].p;p.emergence=0;
+            segment(a,p,22,[](mh::Params q,double t){
+                q.emergence=(float)std::clamp(std::min((t-3)/7,(21-t)/4),0.0,1.0);return q;
+            },true);
+        }
+        {
+            auto& a=next("07-ketjureaktio");
+            auto p=mh::presets()[29].p; float e=p.emergence;p.emergence=0;
+            segment(a,p,8,unchanged);silence(a,0.5);p.emergence=e;segment(a,p,22,unchanged,true);
+        }
+        {
+            auto& a=next("08-osasavelsopu");
+            mh::Params p; p.instrument=1;p.detune=0;p.anger=0;p.flock=0.7f;p.sync=0.9f;
+            p.hive=0;p.spring=0;p.density=1;p.attack=0.01f;p.volumeDb=-9;
+            segment(a,p,9,unchanged,false,{57,64});silence(a,0.5);p.emergence=1;
+            segment(a,p,9,unchanged,true,{57,64});
+        }
+        {
+            auto& a=next("09-parven-muisti");
+            const auto pr=mh::presets()[31];
+            segment(a,pr.p,26,[&](mh::Params,double t){
+                const float m=(float)std::clamp(std::min((t-3)/8,(25-t)/8),0.0,1.0);
+                auto q=mh::lerpParams(pr.p,pr.b,m);q.instrument=m;return q;
+            },true);
+        }
+    }
+    else
+    {
     {
         auto& a=next("01-yhteinen-lento");
         auto p=mh::presets()[22].p;p.flock=0;
@@ -84,6 +120,7 @@ int main(int argc,char** argv) {
             float m=static_cast<float>(std::clamp(std::min((t-2)/8,(21-t)/8),0.0,1.0));
             auto q=mh::lerpParams(pr.p,pr.b,m);q.instrument=m;return q;
         },true);
+    }
     }
     // Yksi yhteinen gain säilyttää A/B-vertailun suhteelliset tasot.
     float peak=0;for(auto& c:clips)for(float x:c.second) peak=std::max(peak,std::abs(x));

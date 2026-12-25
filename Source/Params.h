@@ -19,17 +19,17 @@ namespace id
                           cutoff = "cutoff", reso = "reso", drive = "drive", envAmt = "envAmt", keytrack = "keytrack",
                           fAttack = "fAttack", fDecay = "fDecay", fSustain = "fSustain", fRelease = "fRelease",
                           morph = "morph";
-    inline constexpr auto flock = "flock", sync = "sync", cavity = "cavity", wings = "wings";
+    inline constexpr auto flock = "flock", sync = "sync", cavity = "cavity", wings = "wings", emergence = "emergence";
 }
 
 // Morfin piiriin kuuluvat säätimet (kaikki paitsi itse liukusäädin, Kuulokkeet ja Morfi-kytkin)
-constexpr int kMorphN = 30;
+constexpr int kMorphN = 31;
 inline const std::array<const char*, kMorphN>& morphIds()
 {
     static const std::array<const char*, kMorphN> ids { id::density, id::anger, id::detune, id::flight, id::distance, id::hive, id::inside,
         id::bright, id::attack, id::release, id::width, id::spring, id::tune, id::volume,
         id::species1, id::species2, id::mix, id::cutoff, id::reso, id::drive, id::envAmt, id::keytrack,
-        id::fAttack, id::fDecay, id::fSustain, id::fRelease, id::flock, id::sync, id::cavity, id::wings };
+        id::fAttack, id::fDecay, id::fSustain, id::fRelease, id::flock, id::sync, id::cavity, id::wings, id::emergence };
     return ids;
 }
 
@@ -97,6 +97,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     fl (id::sync, "Tahdistus", { 0.0f, 1.0f }, 0.0f, pct);
     fl (id::cavity, "Kenno", { 0.0f, 1.0f }, 0.0f, pct);
     fl (id::wings, "Siivet", { 0.0f, 1.0f }, 0.0f, pct);
+    fl (id::emergence, "Ilmiöt", { 0.0f, 1.0f }, 0.0f, pct);
     return { v.begin(), v.end() };
 }
 
@@ -111,7 +112,7 @@ template <typename Get> Params paramsFrom (Get p)
     e.species1 = (int) std::lround (p (id::species1)); e.species2 = (int) std::lround (p (id::species2)); e.mix = p (id::mix);
     e.cutoff = p (id::cutoff); e.reso = p (id::reso); e.drive = p (id::drive); e.envAmt = p (id::envAmt); e.keytrack = p (id::keytrack);
     e.fAttack = p (id::fAttack); e.fDecay = p (id::fDecay); e.fSustain = p (id::fSustain); e.fRelease = p (id::fRelease);
-    e.flock = p (id::flock); e.sync = p (id::sync); e.cavity = p (id::cavity); e.wings = p (id::wings);
+    e.flock = p (id::flock); e.sync = p (id::sync); e.cavity = p (id::cavity); e.wings = p (id::wings); e.emergence = p (id::emergence);
     return e;
 }
 // Kuulokkeet-kytkin jätetään pois: se on kuuntelutapa, eikä presetin vaihto saa kääntää sitä
@@ -125,7 +126,7 @@ template <typename Set> void paramsTo (const Params& e, Set set)
     set (id::cutoff, e.cutoff); set (id::reso, e.reso); set (id::drive, e.drive); set (id::envAmt, e.envAmt);
     set (id::keytrack, e.keytrack); set (id::fAttack, e.fAttack); set (id::fDecay, e.fDecay);
     set (id::fSustain, e.fSustain); set (id::fRelease, e.fRelease);
-    set (id::flock, e.flock); set (id::sync, e.sync); set (id::cavity, e.cavity); set (id::wings, e.wings);
+    set (id::flock, e.flock); set (id::sync, e.sync); set (id::cavity, e.cavity); set (id::wings, e.wings); set (id::emergence, e.emergence);
 }
 } // namespace mh
 

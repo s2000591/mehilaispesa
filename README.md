@@ -24,7 +24,7 @@ alipäästö ja suodinverho → + taustapesä → DC-esto → jousikaiku (kirjas
 | Suodin | Suodin, Resonanssi, Ajo, Verho, Seuranta | Jokaisella nuotilla oma 4-napainen alipäästö (kirjaston Villapaita). **Verho** = suodinverhon määrä ±6 oktaavia, **Seuranta** = cutoff seuraa nuottia (keskipiste C4). Täysin auki ja Verho 0 = suodin ohitetaan kokonaan |
 | Suodinverho | A, D, S, R | Nuottikohtainen ADSR |
 | Pesä | Taustapesä, Sisällä, Kuulokkeet | **Taustapesä** = jatkuva pesän humina, joka soi ilman nuottejakin: 16 kaukaista mehiläistä ja kaistanpäästetty kohina, joka sykkii hitaasti. **Sisällä**: 0 = pesän vieressä (pesä edessä, ilmava), 1 = pesän sisällä (joka puolella, tumma ja resonoiva). **Kuulokkeet** = binauraalinen tila |
-| Parven elämä | Yhteisö, Tahdistus, Kenno, Siivet | Naapurien yhteinen lento ja kuningattarien vastaukset, oskillaattorien vaiheiden kytkeytyminen, pesän onteloresonanssit, toinen epäsymmetrinen siivenisku. [Kokeilut, demot ja toteutus](docs/PARVEN-ELAMA.md) |
+| Parven elämä | Yhteisö, Tahdistus, Kenno, Siivet, Ilmiöt | Naapurien yhteinen lento ja kuningattarien vastaukset, oskillaattorien vaiheiden kytkeytyminen, pesän onteloresonanssit, toinen epäsymmetrinen siivenisku. [Kokeilut, demot ja toteutus](docs/PARVEN-ELAMA.md). Ilmiöt-nuppi lisää paikallisen vaiheverkon, tarttuvan kiihtymyksen, väsymyksen ja osasävelten vuorovaikutuksen. [0.3.1:n ilmiöt](docs/ILMIOT.md) |
 | Ulos | Leveys, Kaiku, Viritys, Voimakkuus | Luonnollinen mehiläinen surisee noin A3:n (220 Hz) kohdalla |
 
 **Lajit:**
@@ -85,6 +85,10 @@ pysyy samana). Ensimmäisellä avauksella koko sovitetaan näytölle, ja valittu
 | 25 | Vahakenno | [MP3](samples/parven-elama/04-kenno-ja-siivet.mp3) |
 | 26 | Hyttysen lento | Uusi pesämäinen kuulokesoundi |
 | 27 | Morfi: villi lento ja yhteinen vire | [MP3](samples/parven-elama/05-muodonmuutos.mp3) |
+| 28 | Kaksijakoinen parvi | [MP3](samples/ilmiot/06-vastavaiheet.mp3) |
+| 29 | Tarttuva levottomuus | [MP3](samples/ilmiot/07-ketjureaktio.mp3) |
+| 30 | Osasävelsopu | [MP3](samples/ilmiot/08-osasavelsopu.mp3) |
+| 31 | Morfi: parven muisti | [MP3](samples/ilmiot/09-parven-muisti.mp3) |
 
 Kuulokkeilla kuunneltavaksi: `samples/10_kuulokkeet_ohilentaja.mp3` ja `samples/11_kuulokkeet_pesan_sisalla.mp3` (binauraalinen).
 
@@ -106,7 +110,7 @@ Demot ja testit ilman JUCEa:
 g++ -O2 -std=c++17 -Ilib/kirjasto/include tools/render.cpp -o render && ./render kansio
 ```
 
-Lisää 0.3.0:n [DSP-kuuntelukokeet ja testaus](docs/PARVEN-ELAMA.md).
+Lisää 0.3.0:n [DSP-kuuntelukokeet ja testaus](docs/PARVEN-ELAMA.md) sekä 0.3.1:n [Ilmiöt](docs/ILMIOT.md).
 
 ## Ideoita myöhemmäksi
 

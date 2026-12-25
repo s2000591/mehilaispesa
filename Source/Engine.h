@@ -67,6 +67,7 @@ struct Params
     float fAttack = 0.005f, fDecay = 0.4f, fSustain = 0.5f, fRelease = 0.6f;
     // 0.3.0: kokeellinen parven käyttäytyminen. Vanhat presetit saavat nollat.
     float flock = 0, sync = 0, cavity = 0, wings = 0;
+    float emergence = 0;      // 0.3.1: paikallinen vaiheverkosto, kiihtymys ja nuottien vuorovaikutus
 };
 
 // Morfi: kahden säädintilan välissä (x = Pesä-instrumentti-liukusäädin). Kokonaisluvut ja lajit
@@ -88,6 +89,7 @@ inline Params lerpParams (const Params& a, const Params& b, float x)
     p.keytrack = L (a.keytrack, b.keytrack); p.fSustain = L (a.fSustain, b.fSustain);
     p.flock = L (a.flock, b.flock); p.sync = L (a.sync, b.sync);
     p.cavity = L (a.cavity, b.cavity); p.wings = L (a.wings, b.wings);
+    p.emergence = L (a.emergence, b.emergence);
     p.species1 = x < 0.5f ? a.species1 : b.species1;
     p.species2 = x < 0.5f ? a.species2 : b.species2;
     return p;
@@ -166,6 +168,13 @@ struct Bee
     double ax = 0, ay = 0, az = 0; // parven naapureiden vaikutus
     int reply = 0;
     bool wasCaller = false, listenQueen = false;
+    // 0.3.1: oma satunnaislähde, jotta off-tila säilyy 0.3.0:n kaltaisena.
+    Rng lifeRng;
+    double temperament = 0.5, alarm = 0, fatigue = 0, lifeTime = 0, alarmAudio = 0;
+    bool excited = false, spark = false;
+    std::array<float, kBeesPerVoice> links {}; // etumerkillinen vaiheverkko, päivitetään ~375 Hz
+    double linkWeight = 0, crossHz = 0, crossColour = 0;
+
 };
 
 class Engine
@@ -175,13 +184,13 @@ public:
     {
         fs = std::isfinite (sampleRate) ? std::clamp (sampleRate, 8000.0, 384000.0) : 48000.0;
         ctlStep = std::max (1, (int) std::lround (fs / 3000.0));
-        motionTime = 0; flockCounter = 0; humCounter = 0; age = 0; replies = 0;
+        motionTime = 0; flockCounter = 0; humCounter = 0; age = 0; replies = 0; alarms = transmittedAlarms = 0; crossWorking=false;
         bend = bendTarget = wheel = wheelTarget = 0; pedal = false;
         positionK = coeff (0.0104); densityK = coeff (0.018); wetK = positionK; pitchK = coeff (0.002);
         dcR = std::exp (-2.0 * kPi * 3.82 / fs);
         humK = coeff (0.4167);
         hiveNow = p.hive; instrumentNow = p.instrument;
-        flockNow = p.flock; syncNow = p.sync; cavityNow = p.cavity; wingsNow = p.wings;
+        flockNow = p.flock; syncNow = p.sync; cavityNow = p.cavity; wingsNow = p.wings; emergenceNow = p.emergence;
         for (auto& f : cavityL) f.reset();
         for (auto& f : cavityR) f.reset();
         const double modes[] = { 178.0, 317.0, 583.0, 1040.0 };
@@ -219,7 +228,7 @@ public:
         if (! down) for (auto& v : voices) if (! v.keyDown) v.gate = false;
     }
     // Diagnostiikka testejä varten, ei UI-säikeestä.
-    double meanCoherence() const
+    double meanCoherence(int harmonic = 1) const
     {
         double sum = 0; int n = 0;
         for (const auto& v : voices) if (v.active)
@@ -229,8 +238,8 @@ public:
             for (const auto& b : v.bees) if (b.presence > 0.1)
             {
                 const size_t sp = (size_t) b.sp;
-                c[sp] += std::cos (2 * kPi * b.ph);
-                s[sp] += std::sin (2 * kPi * b.ph);
+                c[sp] += std::cos (2 * kPi * harmonic * b.ph);
+                s[sp] += std::sin (2 * kPi * harmonic * b.ph);
                 ++count[sp];
             }
             for (size_t sp = 0; sp < count.size(); ++sp) if (count[sp] > 1)
@@ -239,6 +248,39 @@ public:
         return n ? sum / n : 0;
     }
     unsigned queenReplies() const { return replies; }
+    unsigned alarmStarts() const { return alarms; }
+    unsigned propagatedAlarms() const { return transmittedAlarms; }
+    double meanAlarm() const
+    {
+        double sum = 0; int n = 0;
+        for (const auto& v : voices) if (v.active)
+            for (const auto& b : v.bees) if (b.presence > 0.1) { sum += b.alarm; ++n; }
+        return n ? sum / n : 0;
+    }
+    double meanFatigue() const
+    {
+        double sum = 0; int n = 0;
+        for (const auto& v : voices) if (v.active)
+            for (const auto& b : v.bees) if (b.presence > 0.1) { sum += b.fatigue; ++n; }
+        return n ? sum / n : 0;
+    }
+    double meanCrossPull() const
+    {
+        double sum = 0; int n = 0;
+        for (const auto& v : voices) if (v.active)
+            for (const auto& b : v.bees) if (b.presence > 0.1) { sum += std::abs (b.crossHz); ++n; }
+        return n ? sum / n : 0;
+    }
+    // Ensimmäisten aktiivisten oskillaattorien harmoninen vaihe-ero diagnostiseen A/B-kokeeseen.
+    double pairPhase(int low, int high) const
+    {
+        int a=0, b=0;
+        if (! harmonicRatio(high-low,a,b)) return 0;
+        const Voice* lo=nullptr; const Voice* hi=nullptr;
+        for (const auto& v : voices) if (v.active)
+        { if (v.note==low) lo=&v; if (v.note==high) hi=&v; }
+        return lo && hi ? std::cos (2*kPi*(a*lo->bees[0].ph-b*hi->bees[0].ph)) : 0;
+    }
 
     void noteOn (int note, float vel)
     {
@@ -273,6 +315,11 @@ public:
                 b.buf.fill (0); b.w = 0; b.air = b.lpL = b.lpR = 0;
                 b.dL = b.dR = b.tdL = b.tdR = 0;
                 b.doppler = 1;
+                // Muisti säilyy äänen uudelleenallokoinnissa, mutta kasautunut väsymys purkautuu levossa.
+                b.fatigue *= std::exp (-std::max (0.0, motionTime - b.lifeTime) / 4.0);
+                b.lifeTime = motionTime; b.alarm = b.alarmAudio = 0; b.excited = false;
+                b.spark = p.emergence > 0.01f && i == 0 && vel > 0.70f;
+                b.links.fill (0); b.linkWeight = b.crossHz = b.crossColour = 0;
                 // Myös ensimmäiset render-näytteet käyttävät tämän nuotin virettä.
                 control (b, note, false); b.smoothInc = b.inc;
                 b.sawMix = b.sawT; b.pulseMix = b.pulseT; b.sineMix = b.sineT;
@@ -318,6 +365,7 @@ public:
             syncNow += (p.sync - syncNow) * densityK;
             wingsNow += (p.wings - wingsNow) * densityK;
             cavityNow += (p.cavity - cavityNow) * densityK;
+            emergenceNow += (p.emergence - emergenceNow) * densityK;
             bend += (bendTarget - bend) * positionK;
             wheel += (wheelTarget - wheel) * positionK;
             if (--ctl <= 0)
@@ -339,6 +387,7 @@ public:
                     for (auto& b : bg) control (b, 0, true);
                     collective (bg, kBg, true, neighbours);
                 }
+                harmonicInteractions (dens);
             }
             double l = 0, r = 0;
             for (auto& v : voices)
@@ -424,7 +473,7 @@ public:
     int activeVoices() const { int c = 0; for (auto& v : voices) c += v.active; return c; }
 
     // käyttöliittymälle: mehiläisten paikat ylhäältä katsottuna (x, y metreinä) ja voimakkuus
-    int snapshot (float* xs, float* ys, float* lv, int maxN) const
+    int snapshot (float* xs, float* ys, float* lv, int maxN, float* excitement = nullptr) const
     {
         int k = 0;
         const int dens = std::clamp (p.density, 1, kBeesPerVoice);
@@ -436,11 +485,13 @@ public:
                 const auto& e = v.bees[(size_t) b];
                 if (b >= dens && e.presence < 1e-5) continue;
                 const double m = instrumentNow;
-                xs[k] = (float) e.fx; ys[k] = (float) e.fy; lv[k] = (float) (v.env * e.presence * (1.0 - 0.3 * m)); ++k;
+                xs[k] = (float) e.fx; ys[k] = (float) e.fy; lv[k] = (float) (v.env * e.presence * (1.0 - 0.3 * m));
+                if (excitement) excitement[k]=(float)e.alarmAudio;
+                ++k;
             }
         }
         if (p.hive > 0.0005f)
-            for (auto& e : bg) if (k < maxN) { xs[k] = (float) e.fx; ys[k] = (float) e.fy; lv[k] = (float) (0.35 * hiveNow); ++k; }
+            for (auto& e : bg) if (k < maxN) { xs[k] = (float) e.fx; ys[k] = (float) e.fy; lv[k] = (float) (0.35 * hiveNow); if(excitement) excitement[k]=(float)e.alarmAudio; ++k; }
         return k;
     }
 
@@ -492,9 +543,9 @@ private:
     unsigned flockCounter = 0;
     double motionTime = 0, bend = 0, bendTarget = 0, wheel = 0, wheelTarget = 0;
     double positionK = 0.002, wetK = 0.002, densityK = 0.001, humK = 0.00005, flutterK = 0.02, pitchK = 0.01;
-    double hiveNow = 0, instrumentNow = 0, flockNow = 0, syncNow = 0, cavityNow = 0, wingsNow = 0;
-    bool pedal = false;
-    unsigned replies = 0;
+    double hiveNow = 0, instrumentNow = 0, flockNow = 0, syncNow = 0, cavityNow = 0, wingsNow = 0, emergenceNow = 0;
+    bool pedal = false, crossWorking=false;
+    unsigned replies = 0, alarms = 0, transmittedAlarms = 0;
     std::array<kfx::Svf, 4> cavityL {}, cavityR {};
     double coeff (double seconds) const { return -std::expm1 (-1.0 / (seconds * fs)); }
     static double cavity (std::array<kfx::Svf, 4>& modes, double x)
@@ -521,6 +572,9 @@ private:
     {
         b = Bee {};
         b.rng.s = seed;
+        b.lifeRng.s = seed ^ 0xA341316Cu;
+        if (b.lifeRng.s == 0) b.lifeRng.s = 1;
+        b.temperament = 0.15 + 0.7 * b.lifeRng.uni();
         b.ph = b.rng.uni();
         b.amK = 0.002 + 0.01 * b.rng.uni();
     }
@@ -542,7 +596,8 @@ private:
     {
         const double dt = ctlStep / fs;
         const double m = background ? 0.0 : instrumentNow;
-        const double ang = p.anger;
+        const double life = emergenceNow * b.alarm;
+        const double ang = std::clamp ((double) p.anger + 0.48 * life, 0.0, 1.0);
         const int species = speciesOf (b);
         if (species != b.sp)
         {
@@ -617,7 +672,7 @@ private:
         b.jit += (b.jitT - b.jit) * (0.05 + 0.2 * ang);
         const double f0 = background ? 230.0 * std::pow (2.0, (p.tune) / 12.0) : 440.0 * std::pow (2.0, (note + p.tune + bend - 69.0) / 12.0);
         const double hiveOct = b.octDev * (0.05 + 0.3 * p.detune) + ang * 0.3 + b.jit * (0.015 + 0.05 * ang) * sp.jitter;
-        const double sawOct = b.sawDet * p.detune * 0.9 / 12.0 + ang * 0.004 * b.jit;
+        const double sawOct = b.sawDet * p.detune * 0.9 / 12.0 + ang * 0.004 * b.jit + 0.009 * life * (b.temperament - 0.45);
         // lajin vire: pesässä luonnollinen, instrumentissa pyöristettynä oktaaveihin (pysyy sävelessä)
         double spOct = (1.0 - m) * sp.oct + m * std::round (sp.oct);
         if (sp.pattern == 2) spOct += b.glide - ((b.idx & 1) ? 0.35 * (1.0 - m) : 0.0);   // kvaakkija matalampi
@@ -626,7 +681,7 @@ private:
         b.inc = std::clamp (f / fs, 1e-7, 0.45);
         // Lajin vaihto ja aaltomuodon morfi eivät vaihda painoja yhdellä näytteellä.
         b.sawT = ((1-m)*sp.saw + m*(1-0.7*sp.sine)) * sp.gain;
-        b.pulseT = (1-m)*sp.pulse * sp.gain;
+        b.pulseT = ((1-m)*sp.pulse + 0.16 * m * life + 0.22 * b.crossColour) * sp.gain;
         b.sineT = ((1-m)*sp.sine + m*0.9*sp.sine) * sp.gain;
 
         // lepatus: amplitudi hyppii satunnaisesti (siivet, lentoasento)
@@ -640,7 +695,7 @@ private:
         const double typ = (1.0 - m) * std::max (0.25, cd + 0.6 * R) + m * 1.5;
         const double gDist = std::min (3.0, typ / std::max (0.1, dist)) * 0.8;
         const double bright = 0.15 + 0.85 * p.bright;
-        double fc = (1200.0 + 15000.0 * bright * bright) / (1.0 + 0.35 * dist) * (1.0 - 0.55 * p.inside) * (background ? 0.35 : 1.0) * sp.tone;
+        double fc = (1200.0 + 15000.0 * std::min (1.0, bright * bright + 0.4 * life)) / (1.0 + 0.35 * dist) * (1.0 - 0.55 * p.inside) * (background ? 0.35 : 1.0) * sp.tone;
         b.airA = 1.0 - std::exp (-2.0 * kPi * std::min (fc, 0.45 * fs) / fs);
         const double lat = std::clamp (px / dist, -1.0, 1.0);      // sivusuunta: -1 vasen .. +1 oikea
         if (p.binaural)
@@ -730,6 +785,166 @@ private:
         return landed && m < 0.5;
     }
 
+    // 0.3.1: yhteinen paikallinen verkko. Vain topologia ja hitaat tilat ~375 Hz;
+    // vaihe-erot itsessään arvioidaan tuoreista vaiheista jokaisella ohjausaskeleella.
+    template <size_t N>
+    void updateLife (std::array<Bee,N>& bees, int count, bool background)
+    {
+        const double dt = 8.0 * ctlStep / fs;
+        const double e = emergenceNow;
+        std::array<double,N> alarmsBefore {};
+        for (int i=0;i<count;++i) alarmsBefore[(size_t)i] = bees[(size_t)i].alarm;
+        const double radius = 0.65 + 1.3 * p.distance + 0.45 * p.flock;
+        const double r2 = radius * radius;
+        // Lentotila on olemassa myös instrumentin puolella; lisäksi siellä läheinen vire luo naapuruutta.
+        const double m = background ? 0.0 : instrumentNow;
+        for (size_t i=0;i<N;++i)
+        {
+            auto& b=bees[i];
+            b.links.fill (0); b.linkWeight=0;
+            if (i >= (size_t)count || e < 1e-5)
+            {
+                b.excited=false; b.spark=false;
+                b.alarm *= std::exp (-dt/0.18); b.fatigue *= std::exp (-dt/4.0); b.lifeTime=motionTime;
+                if(b.alarm<1e-5)b.alarm=0;
+                if(b.fatigue<1e-5)b.fatigue=0;
+                continue;
+            }
+            double mean=0, maxAlarm=0, mass=0;
+            for (int j=0;j<count;++j) if ((size_t)j != i)
+            {
+                const auto& o=bees[(size_t)j];
+                const double dx=o.x-b.x,dy=o.y-b.y,dz=o.z-b.z;
+                const double ds=(dx*dx+dy*dy+dz*dz)/r2;
+                const double distW=1.0/((1+ds)*(1+ds));
+                // Läheiset vireet kytkeytyvät myös, kun näkyvä lento on pysäytetty.
+                const double diff=(b.sawDet-o.sawDet)*4.0;
+                const double w=(1.0-0.65*m)*distW + 0.65*m/(1.0+diff*diff);
+                const double contact=w*std::clamp (o.presence,0.0,1.0);
+                // Kokeelliset lajien signaaliroolit: ampiainen/herhiläinen vahvistavat, kimalainen hillitsee.
+                const double signalGain=o.sp==2 ? 1.25 : o.sp==3 ? 1.12 : o.sp==1 ? 0.65 : 1.0;
+                const double other=std::min(1.0,alarmsBefore[(size_t)j]*signalGain);
+                mean += contact*other; mass+=contact;
+                maxAlarm=std::max (maxAlarm,other*std::sqrt(contact));
+                if (b.sp != o.sp) continue;  // vaiheviritys vain sama laji
+                // Yksilöillä on kaksi lievää vaihepreferenssiä, mutta naapuruus muuttuu lennossa.
+                // Korkea Ilmiöt heikentää eri preferenssien vetovoimaa ja voi kääntää sen hylkiväksi.
+                const bool unlike = ((b.idx ^ o.idx)&1)!=0;
+                const double sign = unlike ? (1.0 - 1.85*e) : 1.0;
+                const float link=(float)(contact*sign);
+                b.links[(size_t)j]=link; b.linkWeight+=std::abs(link);
+            }
+            // Kiihtyminen neljällä aikaskaalalla: ärsyke -> nopea nousu -> väsyminen -> hidas palautuminen.
+            const double neighbour = 0.45*mean/std::max(0.01,mass)+0.75*maxAlarm;
+            const double stimulus = neighbour * (0.55 + 0.85*p.flock) * e;
+            const double role = b.sp==1 ? 0.07 : b.sp==2 ? -0.06 : 0.0;
+            const double threshold = 0.29 + 0.21*(1.0-b.temperament) + 0.23*b.fatigue - 0.18*p.anger + role;
+            const double recoveryLimit=0.25 + 0.12*p.anger;
+            const bool spontaneous=b.lifeRng.uni() < dt*e*(0.012+0.12*p.anger)*(0.5+b.temperament);
+            if (b.excited && b.fatigue > 0.65 - 0.08*b.temperament) b.excited=false;
+            if (!b.excited && b.fatigue < recoveryLimit &&
+                (b.spark || spontaneous || stimulus > threshold))
+            {
+                b.excited=true; ++alarms;
+                if (!b.spark && !spontaneous && stimulus > threshold) ++transmittedAlarms;
+            }
+            b.spark=false;
+            b.alarm += ((b.excited?1.0:0.0)-b.alarm) * std::min(1.0,dt/(b.excited?0.065:0.24));
+            b.fatigue += ((b.excited?1.0:0.0)-b.fatigue)*std::min(1.0,dt/(b.excited?0.7+0.8*b.temperament:3.0+2.0*b.temperament));
+            b.alarm=std::clamp(b.alarm,0.0,1.0);b.fatigue=std::clamp(b.fatigue,0.0,1.0);b.lifeTime=motionTime;
+        }
+    }
+
+    // Pienet kokonaislukusuhteet, riittävän lähellä tasavireistä MIDI-intervallia.
+    // m*f_low ~ n*f_high. Ei muuta koskettimien nimellistä virettä.
+    static bool harmonicRatio(int semitones, int& m, int& n)
+    {
+        switch(semitones)
+        {
+            case 3: m=6;n=5;return true;
+            case 4: m=5;n=4;return true;
+            case 5: m=4;n=3;return true;
+            case 7: m=3;n=2;return true;
+            case 9: m=5;n=3;return true;
+            case 12:m=2;n=1;return true;
+            case 19:m=3;n=1;return true;
+            case 24:m=4;n=1;return true;
+            default:return false;
+        }
+    }
+    struct HarmonicMean { double c=0,s=0,w=0; };
+    static HarmonicMean harmonicMean(const Voice& v, int harmonic, int species, int count)
+    {
+        HarmonicMean h;
+        for(int i=0;i<count;++i)
+        {
+            const auto& b=v.bees[(size_t)i];
+            if(b.sp!=species) continue;
+            const double weight=b.presence*b.gate;
+            const double a=2*kPi*harmonic*b.ph;
+            h.c+=weight*std::cos(a);h.s+=weight*std::sin(a);h.w+=weight;
+        }
+        if(h.w>1e-8){h.c/=h.w;h.s/=h.w;}
+        return h;
+    }
+    // Nuottien osasävelten vaiheiden vetovoima. Vaikutus vähäinen pesässä
+    // ja rajoitettu Hz:iin; eri lajeja ei pakoteta toistensa harmonioihin.
+    void harmonicInteractions(int count)
+    {
+        const double strength=activeVoices()>1 ? emergenceNow*std::clamp(syncNow+0.75*wheel,0.0,1.0)*instrumentNow*instrumentNow : 0;
+        if(strength < 1e-5)
+        {
+            // Älä tee raskasta verkkoa off-tilassa. Jäljellä oleva korjaus liukuu nollaan.
+            if(!crossWorking) return;
+            bool left=false;
+            for(auto& v:voices) if(v.active) for(auto& b:v.bees)
+            {
+                b.crossHz*=0.80;b.crossColour*=0.93;
+                if(std::abs(b.crossHz)<1e-8)b.crossHz=0;
+                if(b.crossColour<1e-8)b.crossColour=0;
+                left|=b.crossHz!=0 || b.crossColour!=0;
+            }
+            crossWorking=left;return;
+        }
+        crossWorking=true;
+        std::array<std::array<double,kBeesPerVoice>,kVoices> pull {}, colour {}, norm {};
+        for(int i=0;i<kVoices;++i) for(int j=i+1;j<kVoices;++j)
+        {
+            const auto& x=voices[(size_t)i];const auto& y=voices[(size_t)j];
+            if(!x.active || !y.active)continue;
+            int a=0,b=0;
+            if(!harmonicRatio(std::abs(y.note-x.note),a,b))continue;
+            if(x.note>y.note)std::swap(a,b);
+            for(int sp=0;sp<kSpecies;++sp)
+            {
+                if(sp!=p.species1 && sp!=p.species2)continue;
+                const auto hx=harmonicMean(x,a,sp,count), hy=harmonicMean(y,b,sp,count);
+                if(hx.w<1e-5 || hy.w<1e-5)continue;
+                auto apply=[&](int vi,const Voice& v,int h,const HarmonicMean& other)
+                {
+                    for(int k=0;k<count;++k)
+                    {
+                        const auto& bee=v.bees[(size_t)k];if(bee.sp!=sp)continue;
+                        const double t=2*kPi*h*bee.ph, c=std::cos(t),s=std::sin(t);
+                        const double maxHz=std::min(18.0,bee.inc*fs*0.075);
+                        pull[(size_t)vi][(size_t)k] += maxHz*(other.s*c-other.c*s)/h;
+                        colour[(size_t)vi][(size_t)k] += std::max(0.0,other.c*c+other.s*s);
+                        norm[(size_t)vi][(size_t)k] += 1.0;
+                    }
+                };
+                apply(i,x,a,hy); apply(j,y,b,hx);
+            }
+        }
+        for(int i=0;i<kVoices;++i)if(voices[(size_t)i].active)
+            for(int k=0;k<kBeesPerVoice;++k)
+            {
+                auto& b=voices[(size_t)i].bees[(size_t)k];
+                const double div=std::max(1.0,norm[(size_t)i][(size_t)k]);
+                b.crossHz += 0.20*(strength*pull[(size_t)i][(size_t)k]/div-b.crossHz);
+                b.crossColour += 0.035*(strength*colour[(size_t)i][(size_t)k]/div-b.crossColour);
+            }
+    }
+
     // Kaikki jäsenet luetaan samasta ohjaushetkestä. Vaiheiden keskiarvo lasketaan lajikohtaisesti,
     // jotta kahta eri lentotaajuutta ei yritetä pakottaa samaan vireeseen.
     template <size_t N>
@@ -739,13 +954,24 @@ private:
         const double social = flockNow * (1.0 - m);
         const double lock = std::clamp (syncNow + 0.75 * wheel, 0.0, 1.0) * (background ? 0.0 : 1.0);
         std::array<double, kSpecies> c {}, s {}, weights {};
+        std::array<double,N> phaseC {}, phaseS {};
+        const double e=emergenceNow;
+        if(neighbours)
+        {
+            bool lifeNeeded=e>1e-5 || p.emergence>0;
+            if(!lifeNeeded)for(const auto& b:bees)if(b.excited || b.alarm>1e-5 || b.fatigue>1e-5)
+                {lifeNeeded=true;break;}
+            if(lifeNeeded)updateLife(bees,count,background);
+        }
         if (lock > 1e-5)
             for (int i = 0; i < count; ++i)
             {
                 const auto& b = bees[(size_t) i];
                 const size_t sp = (size_t) b.sp;
                 const double a = 2 * kPi * b.ph;
-                c[sp] += std::cos (a); s[sp] += std::sin (a); weights[sp] += 1.0;
+                const double cx=std::cos(a), sy=std::sin(a);
+                phaseC[(size_t)i]=cx; phaseS[(size_t)i]=sy;
+                c[sp] += cx; s[sp] += sy; weights[sp] += 1.0;
             }
         bool call = false, hasCaller = false;
         for (int i = 0; i < count; ++i)
@@ -780,7 +1006,22 @@ private:
                 // Kuramoton sin(naapurin vaihe - oma vaihe), yhteinen vahvuus aaltoilee.
                 // Kytkentä enintään muutamia prosentteja taajuudesta; ei vaiheen nollauksia.
                 const double hz = std::min (30.0, b.inc * fs * 0.09);
-                target = lock * breathing * hz * (y * std::cos (a) - x * std::sin (a));
+                const double global = y * std::cos (a) - x * std::sin (a);
+                target = lock * breathing * hz * global;
+                if(e>1e-5 && b.linkWeight>1e-6)
+                {
+                    const double cx=phaseC[i], sy=phaseS[i];
+                    double localC=0,localS=0;
+                    for(int j=0;j<count;++j)
+                    {
+                        const double w=b.links[(size_t)j];
+                        localC+=w*phaseC[(size_t)j];localS+=w*phaseS[(size_t)j];
+                    }
+                    const double local=(localS*cx-localC*sy)/b.linkWeight;
+                    // Ison Ilmiöt-arvon jälkeen yleinen vetovoima väistyy.
+                    const double blend=e*(0.86+0.13*p.flock);
+                    target=lock*hz*((1.0-blend)*breathing*global+blend*local*(0.82-0.28*b.fatigue));
+                }
             }
             b.pullHz += 0.24 * (target - b.pullHz);
             if (std::abs (b.pullHz) < 1e-8) b.pullHz = 0;
@@ -819,7 +1060,7 @@ private:
         // surina: saha + kapea pulssi (pesässä pulssimaisempi), polyBLEP
         if (b.smoothInc <= 0) b.smoothInc = b.inc;
         b.smoothInc += (b.inc - b.smoothInc) * pitchK;
-        const double dt = std::clamp (b.smoothInc + b.pullHz / fs, 1e-7, 0.45);
+        const double dt = std::clamp (b.smoothInc + (b.pullHz + b.crossHz) / fs, 1e-7, 0.45);
         b.ph += dt; if (b.ph >= 1.0) b.ph -= 1.0;
         double saw = 2.0 * b.ph - 1.0 - polyBlep (b.ph, dt);
         double ph2 = b.ph + 0.7; if (ph2 >= 1.0) ph2 -= 1.0;
@@ -844,7 +1085,8 @@ private:
             s = (1.0 - 0.28 * amount) * s + 0.56 * amount * wing;
         }
         b.am += (b.amT - b.am) * b.amK;
-        s *= b.gate * b.am * b.syncTrim * presence;
+        b.alarmAudio += (emergenceNow * b.alarm - b.alarmAudio) * positionK;
+        s *= b.gate * b.am * b.syncTrim * presence * (1.0 + 0.28 * b.alarmAudio);
         b.air += b.airA * (s - b.air);
         s = b.air;
         // liukuvat vahvistukset ja viiveet (ei naksahduksia)
