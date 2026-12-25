@@ -130,6 +130,12 @@ void PesaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
             engine.noteOn (m.getNoteNumber(), m.getFloatVelocity());
         else if (m.isNoteOff())
             engine.noteOff (m.getNoteNumber());
+        else if (m.isPitchWheel())
+            engine.pitchBend ((m.getPitchWheelValue() - 8192) / 8192.0f);
+        else if (m.isControllerOfType (1))
+            engine.modWheel (m.getControllerValue() / 127.0f);
+        else if (m.isSustainPedalOn() || m.isSustainPedalOff())
+            engine.sustain (m.isSustainPedalOn());
         else if (m.isAllNotesOff() || m.isAllSoundOff())
             engine.allNotesOff (m.isAllSoundOff());
     }
@@ -213,6 +219,18 @@ void PesaProcessor::setStateInformation (const void* data, int sizeInBytes)
                 }
             if (state.hasProperty ("uiScale"))
                 uiScale.store ((double) state["uiScale"]);
+            // 0.3.0: puuttuvat uudet parametrit nollaan myös silloin, kun tämän
+            // instanssin aiempi preset käytti parven uusia toimintoja.
+            for (const auto* pid : { mh::id::flock, mh::id::sync, mh::id::cavity, mh::id::wings })
+            {
+                if (! state.getChildWithProperty ("id", juce::String (pid)).isValid())
+                {
+                    juce::ValueTree param ("PARAM");
+                    param.setProperty ("id", juce::String (pid), nullptr);
+                    param.setProperty ("value", 0.0f, nullptr);
+                    state.appendChild (param, nullptr);
+                }
+            }
             apvts.replaceState (state);
         }
 }
@@ -220,3 +238,4 @@ void PesaProcessor::setStateInformation (const void* data, int sizeInBytes)
 #ifndef MH_NO_PLUGIN_ENTRY
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new PesaProcessor(); }
 #endif
+

@@ -21,9 +21,10 @@ alipäästö ja suodinverho → + taustapesä → DC-esto → jousikaiku (kirjas
 | Parvi | Tiheys, Vihaisuus, Lento, Etäisyys | **Tiheys** = mehiläisiä nuottia kohti (instrumentissa supersawin äänten määrä). **Vihaisuus**: korkeampi ja kireämpi surina, nopeampi lento, lepatus ja syöksyt kohti päätä (ohi korvan). Instrumentin puolella vire alkaa vapista. **Lento** = nopeus ja vilkkaus. **Etäisyys** = korvan juuresta metrien päähän |
 | Ääni | Hajonta, Kirkkaus, Attack, Release | **Hajonta**: pesässä vireiden hajonta, instrumentissa supersawin detune. **Attack** = kuinka nopeasti parvi saapuu (se lentää paikalle kauempaa) |
 | Lajit | Laji 1, Laji 2, Sekoitus | Ks. alla. **Sekoitus** = kuinka suuri osa parvesta on lajia 2 |
-| Suodin | Suodin, Resonanssi, Ajo, Verho, Seuranta | Jokaisella nuotilla oma 4-napainen alipäästö (kirjaston Villapaita). **Verho** = suodinverhon määrä ±6 oktaavia, **Seuranta** = cutoff seuraa nuottia (keskipiste C4). Täysin auki ja Verho 0 = suodin ohitetaan kokonaan (vanhat soundit bittitarkasti ennallaan) |
+| Suodin | Suodin, Resonanssi, Ajo, Verho, Seuranta | Jokaisella nuotilla oma 4-napainen alipäästö (kirjaston Villapaita). **Verho** = suodinverhon määrä ±6 oktaavia, **Seuranta** = cutoff seuraa nuottia (keskipiste C4). Täysin auki ja Verho 0 = suodin ohitetaan kokonaan |
 | Suodinverho | A, D, S, R | Nuottikohtainen ADSR |
 | Pesä | Taustapesä, Sisällä, Kuulokkeet | **Taustapesä** = jatkuva pesän humina, joka soi ilman nuottejakin: 16 kaukaista mehiläistä ja kaistanpäästetty kohina, joka sykkii hitaasti. **Sisällä**: 0 = pesän vieressä (pesä edessä, ilmava), 1 = pesän sisällä (joka puolella, tumma ja resonoiva). **Kuulokkeet** = binauraalinen tila |
+| Parven elämä | Yhteisö, Tahdistus, Kenno, Siivet | Naapurien yhteinen lento ja kuningattarien vastaukset, oskillaattorien vaiheiden kytkeytyminen, pesän onteloresonanssit, toinen epäsymmetrinen siivenisku. [Kokeilut, demot ja toteutus](docs/PARVEN-ELAMA.md) |
 | Ulos | Leveys, Kaiku, Viritys, Voimakkuus | Luonnollinen mehiläinen surisee noin A3:n (220 Hz) kohdalla |
 
 **Lajit:**
@@ -78,6 +79,12 @@ pysyy samana). Ensimmäisellä avauksella koko sovitetaan näytölle, ja valittu
 | 19 | Hunajasweep | `samples/19_hunajasweep.mp3` |
 | 20 | Morfi: pesästä soittimeksi | `samples/liuku_morfi_pesasta_soittimeksi.mp3` (liukusäädin 0 → 1 kymmenessä sekunnissa) |
 | 21 | Morfi: ampiaisista kuningattariin | `samples/liuku_morfi_ampiaisista_kuningattariin.mp3` |
+| 22 | Yhteinen lento | [MP3](samples/parven-elama/01-yhteinen-lento.mp3) |
+| 23 | Kuningattarien kuoro | [MP3](samples/parven-elama/03-kuningattaret.mp3) |
+| 24 | Parvi löytää vireen | [MP3](samples/parven-elama/02-tahdistus.mp3) |
+| 25 | Vahakenno | [MP3](samples/parven-elama/04-kenno-ja-siivet.mp3) |
+| 26 | Hyttysen lento | Uusi pesämäinen kuulokesoundi |
+| 27 | Morfi: villi lento ja yhteinen vire | [MP3](samples/parven-elama/05-muodonmuutos.mp3) |
 
 Kuulokkeilla kuunneltavaksi: `samples/10_kuulokkeet_ohilentaja.mp3` ja `samples/11_kuulokkeet_pesan_sisalla.mp3` (binauraalinen).
 
@@ -99,7 +106,10 @@ Demot ja testit ilman JUCEa:
 g++ -O2 -std=c++17 -Ilib/kirjasto/include tools/render.cpp -o render && ./render kansio
 ```
 
+Lisää 0.3.0:n [DSP-kuuntelukokeet ja testaus](docs/PARVEN-ELAMA.md).
+
 ## Ideoita myöhemmäksi
 
 - Parvi seuraa hiirtä parvinäkymässä
 - Lajit eri väreillä parvinäkymässä
+

@@ -17,10 +17,13 @@ jobs:
           submodules: true
 
       - name: Configure
-        run: cmake -B build -A x64
+        run: cmake -B build -A x64 -DMH_BUILD_DSP_TESTS=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel
+
+      - name: Swarm DSP tests
+        run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Package
         shell: pwsh
@@ -62,3 +65,4 @@ jobs:
           files: Mehilaispesa-v${{ steps.ver.outputs.version }}-Windows.zip
           prerelease: ${{ startsWith(steps.ver.outputs.version, '0.') }}
           generate_release_notes: true
+

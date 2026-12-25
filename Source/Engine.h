@@ -35,7 +35,7 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr int kVoices = 6;
 constexpr int kBeesPerVoice = 24;
 constexpr int kBg = 16;
-constexpr int kDelay = 128;          // ITD-viive (näytteitä), riittää 192 kHz:iin asti
+constexpr int kDelay = 256;          // ITD ja interpolointi turvallisesti 8–384 kHz:llä
 constexpr int kCtl = 16;             // lennon ja kertoimien päivitys
 
 struct Params
@@ -65,6 +65,8 @@ struct Params
     float envAmt = 0.0f;       // -1..1 (= ±6 oktaavia)
     float keytrack = 0.5f;     // 0..1 (1 = cutoff seuraa nuottia täysin, keskipiste C4)
     float fAttack = 0.005f, fDecay = 0.4f, fSustain = 0.5f, fRelease = 0.6f;
+    // 0.3.0: kokeellinen parven käyttäytyminen. Vanhat presetit saavat nollat.
+    float flock = 0, sync = 0, cavity = 0, wings = 0;
 };
 
 // Morfi: kahden säädintilan välissä (x = Pesä-instrumentti-liukusäädin). Kokonaisluvut ja lajit
@@ -84,6 +86,8 @@ inline Params lerpParams (const Params& a, const Params& b, float x)
     p.fAttack = G (a.fAttack, b.fAttack); p.fDecay = G (a.fDecay, b.fDecay); p.fRelease = G (a.fRelease, b.fRelease);
     p.reso = L (a.reso, b.reso); p.drive = L (a.drive, b.drive); p.envAmt = L (a.envAmt, b.envAmt);
     p.keytrack = L (a.keytrack, b.keytrack); p.fSustain = L (a.fSustain, b.fSustain);
+    p.flock = L (a.flock, b.flock); p.sync = L (a.sync, b.sync);
+    p.cavity = L (a.cavity, b.cavity); p.wings = L (a.wings, b.wings);
     p.species1 = x < 0.5f ? a.species1 : b.species1;
     p.species2 = x < 0.5f ? a.species2 : b.species2;
     return p;
@@ -132,7 +136,9 @@ inline double polyBlep (double t, double dt)
 struct Bee
 {
     // oskillaattori
-    double ph = 0, inc = 0;
+    double ph = 0, inc = 0, smoothInc = 0;
+    double sawMix = 0.6, pulseMix = 0.4, sineMix = 0;
+    double sawT = 0.6, pulseT = 0.4, sineT = 0;
     double octDev = 0;        // pesän vireen poikkeama (oktaaveina, normaalijakauma)
     double sawDet = 0;        // supersaw-paikka -1..1
     double jit = 0, jitT = 0; int jitN = 0;      // hidas vireen ajelehtiminen
@@ -155,6 +161,11 @@ struct Bee
     double gate = 1, gateT = 1;
     int patN = 0, patStep = 0, patLeft = 0;
     double glide = 0;
+    double presence = 0, pullHz = 0, coherence = 1, syncTrim = 1;
+    double fx = 0, fy = 1, fz = 0; // kuunneltu sijainti (myös UI:lle)
+    double ax = 0, ay = 0, az = 0; // parven naapureiden vaikutus
+    int reply = 0;
+    bool wasCaller = false, listenQueen = false;
 };
 
 class Engine
@@ -162,7 +173,23 @@ class Engine
 public:
     void prepare (double sampleRate)
     {
-        fs = sampleRate;
+        fs = std::isfinite (sampleRate) ? std::clamp (sampleRate, 8000.0, 384000.0) : 48000.0;
+        ctlStep = std::max (1, (int) std::lround (fs / 3000.0));
+        motionTime = 0; flockCounter = 0; humCounter = 0; age = 0; replies = 0;
+        bend = bendTarget = wheel = wheelTarget = 0; pedal = false;
+        positionK = coeff (0.0104); densityK = coeff (0.018); wetK = positionK; pitchK = coeff (0.002);
+        dcR = std::exp (-2.0 * kPi * 3.82 / fs);
+        humK = coeff (0.4167);
+        hiveNow = p.hive; instrumentNow = p.instrument;
+        flockNow = p.flock; syncNow = p.sync; cavityNow = p.cavity; wingsNow = p.wings;
+        for (auto& f : cavityL) f.reset();
+        for (auto& f : cavityR) f.reset();
+        const double modes[] = { 178.0, 317.0, 583.0, 1040.0 };
+        for (int j = 0; j < 4; ++j)
+        {
+            cavityL[j].set (modes[j], 4.0 + j, fs);
+            cavityR[j].set (modes[j] * (j % 2 ? 1.035 : 0.975), 4.0 + j, fs);
+        }
         spring.prepare (fs);
         gateK = 1.0 - std::exp (-1.0 / (0.006 * fs));
         for (int v = 0; v < kVoices; ++v)
@@ -181,9 +208,37 @@ public:
             placeAround (e, hiveCentre(), hiveRadius(), true);
         }
         noise = {}; hum1.reset(); hum2.reset(); hum3.reset(); humAm = 0.5; humAmT = 0.5; ctl = 0;
-        dcL = dcR = dcXL = dcXR = 0;
+        dcL = dcRight = dcXL = dcXR = 0;
     }
     void setParams (const Params& np) { p = np; }
+    void pitchBend (float normalized) { bendTarget = 2.0 * std::clamp ((double) normalized, -1.0, 1.0); }
+    void modWheel (float normalized) { wheelTarget = std::clamp ((double) normalized, 0.0, 1.0); }
+    void sustain (bool down)
+    {
+        pedal = down;
+        if (! down) for (auto& v : voices) if (! v.keyDown) v.gate = false;
+    }
+    // Diagnostiikka testejä varten, ei UI-säikeestä.
+    double meanCoherence() const
+    {
+        double sum = 0; int n = 0;
+        for (const auto& v : voices) if (v.active)
+        {
+            std::array<double, kSpecies> c {}, s {};
+            std::array<int, kSpecies> count {};
+            for (const auto& b : v.bees) if (b.presence > 0.1)
+            {
+                const size_t sp = (size_t) b.sp;
+                c[sp] += std::cos (2 * kPi * b.ph);
+                s[sp] += std::sin (2 * kPi * b.ph);
+                ++count[sp];
+            }
+            for (size_t sp = 0; sp < count.size(); ++sp) if (count[sp] > 1)
+            { sum += std::sqrt (c[sp]*c[sp] + s[sp]*s[sp]); n += count[sp]; }
+        }
+        return n ? sum / n : 0;
+    }
+    unsigned queenReplies() const { return replies; }
 
     void noteOn (int note, float vel)
     {
@@ -192,7 +247,7 @@ public:
         if (! v) for (auto& x : voices) if (! x.active) { v = &x; break; }
         if (! v) { v = &voices[0]; for (auto& x : voices) if (x.age < v->age) v = &x; }
         const bool fresh = ! v->active;
-        v->active = true; v->gate = true; v->note = note; v->vel = vel; v->age = ++age;
+        v->active = true; v->gate = true; v->keyDown = true; v->note = note; v->vel = vel; v->age = ++age;
         v->fStage = 0;                       // suodinverho alkaa alusta (nykyisestä arvosta)
         if (fresh)
         {
@@ -211,20 +266,38 @@ public:
                 placeAround (b, swarmCentre(), swarmRadius() * 1.8, false);
                 b.wpN = 0;
                 b.gate = b.gateT = 1; b.patN = 0; b.patStep = 0; b.glide = 0;
+                b.presence = i < std::clamp (p.density, 1, kBeesPerVoice) ? 1.0 : 0.0;
+                b.pullHz = 0; b.coherence = 0; b.syncTrim = 1; b.ax = b.ay = b.az = 0;
+                b.reply = 0; b.wasCaller = b.listenQueen = false; b.sp = speciesOf (b);
+                b.gL = b.gR = b.tgL = b.tgR = 0.5;
+                b.buf.fill (0); b.w = 0; b.air = b.lpL = b.lpR = 0;
+                b.dL = b.dR = b.tdL = b.tdR = 0;
+                b.doppler = 1;
+                // Myös ensimmäiset render-näytteet käyttävät tämän nuotin virettä.
+                control (b, note, false); b.smoothInc = b.inc;
+                b.sawMix = b.sawT; b.pulseMix = b.pulseT; b.sineMix = b.sineT;
             }
         }
     }
 
-    void noteOff (int note) { for (auto& v : voices) if (v.active && v.gate && v.note == note) v.gate = false; }
-    void allNotesOff (bool hard) { for (auto& v : voices) { v.gate = false; if (hard) v.active = false; } }
+    void noteOff (int note)
+    {
+        for (auto& v : voices) if (v.active && v.note == note)
+        { v.keyDown = false; if (! pedal) v.gate = false; }
+    }
+    void allNotesOff (bool hard)
+    {
+        pedal = false;
+        for (auto& v : voices) { v.keyDown = v.gate = false; if (hard) v.active = false; }
+    }
 
     void render (float* L, float* R, int n)
     {
-        const double vol = std::pow (10.0, p.volumeDb / 20.0) * 0.28 * (1.0 + 1.2 * p.instrument);
+        const double vol = std::pow (10.0, p.volumeDb / 20.0) * 0.28;
         const double kA = 1.0 - std::exp (-1.0 / (std::max (0.002, (double) p.attack) * fs * 0.3));
         const double kR = 1.0 - std::exp (-1.0 / (std::max (0.005, (double) p.release) * fs * 0.3));
         const int dens = std::clamp (p.density, 1, kBeesPerVoice);
-        const double beeNorm = 1.0 / std::sqrt ((double) dens);
+
         {
             // pesän huminan kaistat seuraavat vihaisuutta (kiihtyneet mehiläiset surisevat korkeammalta)
             const double spOct = speciesTable()[(size_t) std::clamp (p.species1, 0, kSpecies - 1)].oct;
@@ -236,13 +309,36 @@ public:
         const double fDk = 1.0 - std::exp (-1.0 / (std::max (0.001, (double) p.fDecay) * fs * 0.3));
         const double fRk = 1.0 - std::exp (-1.0 / (std::max (0.001, (double) p.fRelease) * fs * 0.3));
         const double wetT = filterWanted() ? 1.0 : 0.0;
+        flutterK = -std::expm1 (std::log1p (-(0.02 + 0.1 * p.anger)) * 48000.0 / fs);
         for (int i = 0; i < n; ++i)
         {
+            instrumentNow += (p.instrument - instrumentNow) * positionK;
+            hiveNow += (p.hive - hiveNow) * densityK;
+            flockNow += (p.flock - flockNow) * densityK;
+            syncNow += (p.sync - syncNow) * densityK;
+            wingsNow += (p.wings - wingsNow) * densityK;
+            cavityNow += (p.cavity - cavityNow) * densityK;
+            bend += (bendTarget - bend) * positionK;
+            wheel += (wheelTarget - wheel) * positionK;
             if (--ctl <= 0)
             {
-                ctl = kCtl;
-                for (auto& v : voices) if (v.active) for (int b = 0; b < dens; ++b) control (v.bees[(size_t) b], v.note, false);
-                if (p.hive > 0.0005f) for (auto& b : bg) control (b, 0, true);
+                ctl = ctlStep;
+                motionTime += ctlStep / fs;
+                const bool neighbours = (++flockCounter & 7) == 1;
+                for (auto& v : voices) if (v.active)
+                {
+                    for (int b = 0; b < kBeesPerVoice; ++b)
+                    {
+                        auto& bee = v.bees[(size_t) b];
+                        if (b < dens || bee.presence > 1e-5) control (bee, v.note, false);
+                    }
+                    collective (v.bees, dens, false, neighbours);
+                }
+                if (hiveNow > 1e-5 || p.hive > 0)
+                {
+                    for (auto& b : bg) control (b, 0, true);
+                    collective (bg, kBg, true, neighbours);
+                }
             }
             double l = 0, r = 0;
             for (auto& v : voices)
@@ -250,8 +346,18 @@ public:
                 if (! v.active) continue;
                 if (v.gate) v.env += (1.0 - v.env) * kA;
                 else { v.env -= v.env * kR; if (v.env < 1e-5) { v.active = false; continue; } }
-                double vl = 0, vr = 0;
-                for (int b = 0; b < dens; ++b) beeTick (v.bees[(size_t) b], vl, vr);
+                double vl = 0, vr = 0, energy = 0;
+                for (int b = 0; b < kBeesPerVoice; ++b)
+                {
+                    auto& bee = v.bees[(size_t) b];
+                    const double target = b < dens ? 1.0 : 0.0;
+                    bee.presence += (target - bee.presence) * densityK;
+                    if (target == 0 && bee.presence < 1e-5) { bee.presence = 0; continue; }
+                    if (std::abs (target - bee.presence) < 1e-5) bee.presence = target;
+                    energy += bee.presence * bee.presence;
+                    beeTick (bee, vl, vr, false, bee.presence);
+                }
+                const double beeNorm = 1.0 / std::sqrt (std::max (1.0, energy));
                 // suodinverho
                 if (! v.gate) v.fEnv -= v.fEnv * fRk;
                 else if (v.fStage == 0) { v.fEnv += fAinc; if (v.fEnv >= 1.0) { v.fEnv = 1.0; v.fStage = 1; } }
@@ -260,7 +366,7 @@ public:
                 if (v.wet != wetT)
                 {
                     if (v.wet == 0.0) { v.fL.reset(); v.fR.reset(); updateFilter (v); }
-                    v.wet += (wetT - v.wet) * 0.002;
+                    v.wet += (wetT - v.wet) * wetK;
                     if (std::abs (v.wet - wetT) < 1e-4) v.wet = wetT;
                 }
                 if (v.wet > 0.0)
@@ -270,27 +376,46 @@ public:
                     const double fl = v.fL.process ((float) (vl * beeNorm)) / beeNorm, fr = v.fR.process ((float) (vr * beeNorm)) / beeNorm;
                     vl += (fl - vl) * v.wet; vr += (fr - vr) * v.wet;
                 }
-                const double g = v.env * (0.35 + 0.65 * v.vel) * beeNorm;
+                const double g = v.env * (0.35 + 0.65 * v.vel) * beeNorm * (1.0 + 1.2 * instrumentNow);
                 l += vl * g; r += vr * g;
             }
-            if (p.hive > 0.0005f)
+            if (hiveNow > 1e-5)
             {
                 double hl = 0, hr = 0;
-                for (auto& b : bg) beeTick (b, hl, hr);
+                for (auto& b : bg) beeTick (b, hl, hr, true, 1.0);
                 // pesän humina: kohina kaistanpäästöjen läpi, hidas sykintä
                 const double nz = noise.bi();
                 double bp1, bp2, bp3, hp;
                 hum1.tick (nz, bp1, hp); hum2.tick (nz, bp2, hp); hum3.tick (nz, bp3, hp);
-                if ((i & 63) == 0) { if (noise.uni() < 0.004) humAmT = 0.3 + 0.7 * noise.uni(); }
-                humAm += (humAmT - humAm) * 0.00005;
+                if (++humCounter >= std::max (1, (int) std::lround (fs / 750.0)))
+                {
+                    humCounter = 0;
+                    if (noise.uni() < 0.004) humAmT = 0.3 + 0.7 * noise.uni();
+                }
+                humAm += (humAmT - humAm) * humK;
                 const double hum = (bp1 * 1.0 + bp2 * 0.6 + bp3 * 0.25 * (1.0 - p.inside)) * humAm * (0.6 + 0.8 * p.inside);
-                const double hg = p.hive * 0.6;
+                const double hg = hiveNow * 0.6;
                 l += (hl * 0.25 + hum * 0.5) * hg;
                 r += (hr * 0.25 + hum * 0.5 * (p.binaural ? 0.97 : 1.0)) * hg;
             }
-            const double ol = l - dcXL + 0.9995 * dcL; dcXL = l; dcL = ol;
-            const double orr = r - dcXR + 0.9995 * dcR; dcXR = r; dcR = orr;
-            float fl = (float) (ol * vol), fr = (float) (orr * vol);
+            if (cavityNow > 1e-5)
+            {
+                // Pienet, vaimennetut ontelomoodit. Ei mitatun pesän kopio.
+                const double a = cavity (cavityL, l), b = cavity (cavityR, r);
+                const double mix = cavityNow * (0.3 + 0.7 * p.inside);
+                l += mix * (a - 0.23 * l);
+                r += mix * (b - 0.23 * r);
+            }
+            else if (cavityNow != 0 && p.cavity == 0)
+            {
+                cavityNow = 0;
+                for (auto& f : cavityL) f.reset();
+                for (auto& f : cavityR) f.reset();
+            }
+            const double ol = l - dcXL + dcR * dcL; dcXL = l; dcL = ol;
+            const double orr = r - dcXR + dcR * dcRight; dcXR = r; dcRight = orr;
+            const double outGain = vol;
+            float fl = (float) (ol * outGain), fr = (float) (orr * outGain);
             spring.process (fl, fr, p.spring * 0.9f);
             L[i] = fl; R[i] = fr;
         }
@@ -306,22 +431,23 @@ public:
         for (auto& v : voices)
         {
             if (! v.active) continue;
-            for (int b = 0; b < dens && k < maxN; ++b)
+            for (int b = 0; b < kBeesPerVoice && k < maxN; ++b)
             {
                 const auto& e = v.bees[(size_t) b];
-                const double m = p.instrument;
-                xs[k] = (float) e.x; ys[k] = (float) e.y; lv[k] = (float) (v.env * (1.0 - 0.3 * m)); ++k;
+                if (b >= dens && e.presence < 1e-5) continue;
+                const double m = instrumentNow;
+                xs[k] = (float) e.fx; ys[k] = (float) e.fy; lv[k] = (float) (v.env * e.presence * (1.0 - 0.3 * m)); ++k;
             }
         }
         if (p.hive > 0.0005f)
-            for (auto& e : bg) if (k < maxN) { xs[k] = (float) e.x; ys[k] = (float) e.y; lv[k] = (float) (0.35 * p.hive); ++k; }
+            for (auto& e : bg) if (k < maxN) { xs[k] = (float) e.fx; ys[k] = (float) e.fy; lv[k] = (float) (0.35 * hiveNow); ++k; }
         return k;
     }
 
 private:
     struct Voice
     {
-        bool active = false, gate = false;
+        bool active = false, gate = false, keyDown = false;
         int note = 60;
         float vel = 1;
         uint64_t age = 0;
@@ -361,7 +487,27 @@ private:
     Rng noise;
     kfx::Svf hum1, hum2, hum3;
     double humAm = 0.5, humAmT = 0.5;
-    double dcL = 0, dcR = 0, dcXL = 0, dcXR = 0;
+    double dcL = 0, dcRight = 0, dcXL = 0, dcXR = 0, dcR = 0.9995;
+    int ctlStep = kCtl, humCounter = 0;
+    unsigned flockCounter = 0;
+    double motionTime = 0, bend = 0, bendTarget = 0, wheel = 0, wheelTarget = 0;
+    double positionK = 0.002, wetK = 0.002, densityK = 0.001, humK = 0.00005, flutterK = 0.02, pitchK = 0.01;
+    double hiveNow = 0, instrumentNow = 0, flockNow = 0, syncNow = 0, cavityNow = 0, wingsNow = 0;
+    bool pedal = false;
+    unsigned replies = 0;
+    std::array<kfx::Svf, 4> cavityL {}, cavityR {};
+    double coeff (double seconds) const { return -std::expm1 (-1.0 / (seconds * fs)); }
+    static double cavity (std::array<kfx::Svf, 4>& modes, double x)
+    {
+        double sum = 0;
+        for (auto& f : modes)
+        {
+            double bp, hp;
+            f.tick (x, bp, hp);
+            sum += bp * f.k;
+        }
+        return sum * 0.53;
+    }
     kfx::Spring spring;
 
     struct V3 { double x, y, z; };
@@ -388,16 +534,21 @@ private:
         b.vx = b.vy = b.vz = 0;
         if (! still) { b.vx = -x * 2.0; b.vy = -y * 2.0; }
         b.tx = b.x; b.ty = b.y; b.tz = b.z;
-        b.prevDist = std::sqrt (b.x * b.x + b.y * b.y + b.z * b.z);
+        b.prevDist = std::sqrt (b.x * b.x + b.y * b.y + b.z * b.z); b.fx = b.x; b.fy = b.y; b.fz = b.z;
     }
 
     // ohjausnopeudella: lento, vire, tilaäänen kertoimet
     void control (Bee& b, int note, bool background)
     {
-        const double dt = kCtl / fs;
-        const double m = background ? 0.0 : (double) p.instrument;
+        const double dt = ctlStep / fs;
+        const double m = background ? 0.0 : instrumentNow;
         const double ang = p.anger;
-        b.sp = speciesOf (b);
+        const int species = speciesOf (b);
+        if (species != b.sp)
+        {
+            b.patN = b.patStep = b.patLeft = b.reply = 0;
+            b.glide = 0; b.wasCaller = b.listenQueen = false; b.sp = species;
+        }
         const Species& sp = speciesTable()[(size_t) b.sp];
         V3 c = background ? hiveCentre() : swarmCentre();
         double R = background ? hiveRadius() : swarmRadius();
@@ -406,6 +557,11 @@ private:
             c = { c.x * (1.0 - sp.near), c.y + (0.25 - c.y) * sp.near, c.z * (1.0 - sp.near) };
             R *= 1.0 - 0.6 * sp.near;
         }
+        // Parven yhteinen kaarteleva lentorata liikuttaa paikallista reittipistepilveä.
+        const double social = flockNow * (1.0 - m) * (background ? 0.35 : 1.0);
+        const double orbit = motionTime * (0.55 + 1.5 * p.flight);
+        c.x += social * R * 0.84 * std::sin (orbit);
+        c.y += social * R * 0.62 * std::cos (orbit * 1.13);
         const bool landed = pattern (b, sp, m);
 
         // --- lento: kohti satunnaista reittipistettä, vihaisena nopeammin ja syöksyjä
@@ -425,7 +581,7 @@ private:
                 do { x = b.rng.bi(); y = b.rng.bi(); z = b.rng.bi(); } while (x * x + y * y + z * z > 1.0);
                 b.tx = c.x + R * x; b.ty = c.y + R * y; b.tz = c.z + 0.5 * R * z;
             }
-            b.wpN = (int) ((0.3 + 1.5 * b.rng.uni()) * fs / kCtl);
+            b.wpN = (int) ((0.3 + 1.5 * b.rng.uni()) * fs / ctlStep);
         }
         const double vmax = (0.4 + 3.0 * p.flight) * (1.0 + 2.0 * ang) * (b.diving ? 2.5 : 1.0) * (background ? 0.5 : 1.0) * sp.speed;
         double dx = b.tx - b.x, dy = b.ty - b.y, dz = b.tz - b.z;
@@ -436,6 +592,9 @@ private:
         b.vx += (dx / dl * spd - b.vx) * steer + b.rng.bi() * vmax * 0.6 * dt * 10.0 * er;
         b.vy += (dy / dl * spd - b.vy) * steer + b.rng.bi() * vmax * 0.6 * dt * 10.0 * er;
         b.vz += (dz / dl * spd - b.vz) * steer + b.rng.bi() * vmax * 0.3 * dt * 10.0 * er;
+        b.vx += b.ax * dt * social; b.vy += b.ay * dt * social; b.vz += b.az * dt * social;
+        const double speed = std::sqrt (b.vx*b.vx + b.vy*b.vy + b.vz*b.vz);
+        if (speed > vmax * 1.4) { const double g = vmax * 1.4 / speed; b.vx *= g; b.vy *= g; b.vz *= g; }
         const double move = (1.0 - m) * (landed ? 0.0 : 1.0);   // instrumentissa liike pysähtyy, laskeutunut kärpänen istuu
         b.x += b.vx * dt * move; b.y += b.vy * dt * move; b.z += b.vz * dt * move;
         // instrumentin paikat: kaari edessä 1,5 m:ssä
@@ -445,30 +604,35 @@ private:
         // ei pään sisään
         double dist = std::sqrt (px * px + py * py + pz * pz);
         if (dist < 0.1) { const double k = 0.1 / std::max (1e-6, dist); px *= k; py *= k; pz *= k; dist = 0.1; }
-        if (m > 0.0) { b.x += (px - b.x) * std::min (1.0, m * 0.2); b.y += (py - b.y) * std::min (1.0, m * 0.2); }
+        b.fx = px; b.fy = py; b.fz = pz;   // lentotila ei muutu instrumenttikaaren vuoksi
 
         // doppler: säteittäinen nopeus
-        const double vr = (dist - b.prevDist) / dt;
+        const double vr = (px * b.vx + py * b.vy + pz * b.vz) / std::max (0.1, dist)
+                        * (landed ? 0.0 : 1.0);
         b.prevDist = dist;
         b.doppler += (343.0 / std::clamp (343.0 + vr, 250.0, 450.0) - b.doppler) * 0.3;
 
         // --- vire
-        if (--b.jitN <= 0) { b.jitT = b.rng.bi(); b.jitN = (int) ((0.05 + 0.3 * b.rng.uni()) * fs / kCtl); }
+        if (--b.jitN <= 0) { b.jitT = b.rng.bi(); b.jitN = (int) ((0.05 + 0.3 * b.rng.uni()) * fs / ctlStep); }
         b.jit += (b.jitT - b.jit) * (0.05 + 0.2 * ang);
-        const double f0 = background ? 230.0 * std::pow (2.0, (p.tune) / 12.0) : 440.0 * std::pow (2.0, (note + p.tune - 69.0) / 12.0);
+        const double f0 = background ? 230.0 * std::pow (2.0, (p.tune) / 12.0) : 440.0 * std::pow (2.0, (note + p.tune + bend - 69.0) / 12.0);
         const double hiveOct = b.octDev * (0.05 + 0.3 * p.detune) + ang * 0.3 + b.jit * (0.015 + 0.05 * ang) * sp.jitter;
         const double sawOct = b.sawDet * p.detune * 0.9 / 12.0 + ang * 0.004 * b.jit;
         // lajin vire: pesässä luonnollinen, instrumentissa pyöristettynä oktaaveihin (pysyy sävelessä)
         double spOct = (1.0 - m) * sp.oct + m * std::round (sp.oct);
         if (sp.pattern == 2) spOct += b.glide - ((b.idx & 1) ? 0.35 * (1.0 - m) : 0.0);   // kvaakkija matalampi
         const double oct = (1.0 - m) * hiveOct + m * sawOct + spOct;
-        const double f = f0 * std::pow (2.0, oct) * (m < 1.0 ? b.doppler : 1.0);
-        b.inc = std::min (0.45, f / fs);
+        const double f = f0 * std::pow (2.0, oct) * (1.0 + (1.0 - m) * (b.doppler - 1.0));
+        b.inc = std::clamp (f / fs, 1e-7, 0.45);
+        // Lajin vaihto ja aaltomuodon morfi eivät vaihda painoja yhdellä näytteellä.
+        b.sawT = ((1-m)*sp.saw + m*(1-0.7*sp.sine)) * sp.gain;
+        b.pulseT = (1-m)*sp.pulse * sp.gain;
+        b.sineT = ((1-m)*sp.sine + m*0.9*sp.sine) * sp.gain;
 
         // lepatus: amplitudi hyppii satunnaisesti (siivet, lentoasento)
         if (b.rng.uni() < (0.03 + 0.15 * ang) * (1.0 - m) * sp.flutter) b.amT = 0.35 + 0.65 * b.rng.uni();
         b.amT += (1.0 - b.amT) * 0.01 * m;
-        b.amK = 0.02 + 0.1 * ang;
+        b.amK = flutterK;
 
         // --- tilaääni
         // 1/r suhteessa parven tyypilliseen etäisyyteen: ohilennot erottuvat, mutta kokonaistaso pysyy
@@ -482,7 +646,7 @@ private:
         if (p.binaural)
         {
             const double theta = std::asin (lat);
-            const double itd = 0.0875 / 343.0 * (std::abs (theta) + std::sin (std::abs (theta))) * fs;   // Woodworth
+            const double itd = std::min ((double) kDelay - 2, 0.0875 / 343.0 * (std::abs (theta) + std::sin (std::abs (theta))) * fs);   // Woodworth
             b.tdL = lat > 0 ? itd : 0.0;
             b.tdR = lat < 0 ? itd : 0.0;
             const double sh = std::abs (lat);
@@ -510,7 +674,7 @@ private:
     bool pattern (Bee& b, const Species& sp, double m)
     {
         if (sp.pattern == 0) { b.gateT = 1.0; return false; }
-        const double tick = fs / kCtl;                        // ohjausaskelia sekunnissa
+        const double tick = fs / ctlStep;                        // ohjausaskelia sekunnissa
         auto secs = [&] (double lo, double hi) { return std::max (1, (int) ((lo + (hi - lo) * b.rng.uni()) * tick)); };
         double g = 1.0;
         bool landed = false;
@@ -527,6 +691,19 @@ private:
             const bool quack = (b.idx & 1) != 0;
             enum { start = 0, longOn = 1, gap1 = 2, shortOn = 3, gap = 4, rest = 5 };
             auto beginSeries = [&] { b.patLeft = quack ? 6 + (int) (6 * b.rng.uni()) : 3 + (int) (6 * b.rng.uni()); };
+            // Parven viesti voi katkaista levon, ei kesken olevaa vastausta.
+            if (quack && (b.patStep == start || b.patStep == rest))
+            {
+                if (b.reply > 0)
+                {
+                    if (--b.reply == 0)
+                    {
+                        b.patStep = shortOn; b.patN = secs (0.05, 0.09); beginSeries(); ++replies;
+                    }
+                    else { b.gateT = m; return false; }
+                }
+                else if (b.listenQueen) { b.gateT = m; return false; }
+            }
             if (b.patN > 0) --b.patN;
             else switch (b.patStep)
             {
@@ -553,39 +730,130 @@ private:
         return landed && m < 0.5;
     }
 
-    void beeTick (Bee& b, double& l, double& r)
+    // Kaikki jäsenet luetaan samasta ohjaushetkestä. Vaiheiden keskiarvo lasketaan lajikohtaisesti,
+    // jotta kahta eri lentotaajuutta ei yritetä pakottaa samaan vireeseen.
+    template <size_t N>
+    void collective (std::array<Bee, N>& bees, int count, bool background, bool neighbours)
+    {
+        const double m = background ? 0.0 : instrumentNow;
+        const double social = flockNow * (1.0 - m);
+        const double lock = std::clamp (syncNow + 0.75 * wheel, 0.0, 1.0) * (background ? 0.0 : 1.0);
+        std::array<double, kSpecies> c {}, s {}, weights {};
+        if (lock > 1e-5)
+            for (int i = 0; i < count; ++i)
+            {
+                const auto& b = bees[(size_t) i];
+                const size_t sp = (size_t) b.sp;
+                const double a = 2 * kPi * b.ph;
+                c[sp] += std::cos (a); s[sp] += std::sin (a); weights[sp] += 1.0;
+            }
+        bool call = false, hasCaller = false;
+        for (int i = 0; i < count; ++i)
+        {
+            auto& b = bees[(size_t) i];
+            hasCaller |= b.sp == 6 && (b.idx & 1) == 0;
+            const bool caller = b.sp == 6 && (b.idx & 1) == 0 && b.patStep == 1;
+            if (b.wasCaller && ! caller && b.sp == 6 && b.patStep == 2) call = true;
+            b.wasCaller = caller;
+        }
+        for (int i = 0; i < count; ++i)
+            bees[(size_t) i].listenQueen = hasCaller && social > 0.60;
+        if (call && social > 0.01)
+            for (int i = 0; i < count; ++i)
+            {
+                auto& b = bees[(size_t) i];
+                if (b.sp == 6 && (b.idx & 1) && (b.patStep == 0 || b.patStep == 5)
+                    && b.reply == 0 && b.rng.uni() < social)
+                    b.reply = std::max (1, (int) ((0.12 + 0.36 * b.rng.uni()) * fs / ctlStep));
+            }
+        const double breathing = 0.70 + 0.30 * std::sin (motionTime * 1.9);
+        for (size_t i = 0; i < N; ++i)
+        {
+            auto& b = bees[i];
+            const size_t sp = (size_t) b.sp;
+            double target = 0, r = 0;
+            if (i < (size_t) count && lock > 1e-5 && weights[sp] > 1)
+            {
+                const double a = 2 * kPi * b.ph;
+                const double x = c[sp] / weights[sp], y = s[sp] / weights[sp];
+                r = std::sqrt (x*x + y*y);
+                // Kuramoton sin(naapurin vaihe - oma vaihe), yhteinen vahvuus aaltoilee.
+                // Kytkentä enintään muutamia prosentteja taajuudesta; ei vaiheen nollauksia.
+                const double hz = std::min (30.0, b.inc * fs * 0.09);
+                target = lock * breathing * hz * (y * std::cos (a) - x * std::sin (a));
+            }
+            b.pullHz += 0.24 * (target - b.pullHz);
+            if (std::abs (b.pullHz) < 1e-8) b.pullHz = 0;
+            b.coherence = r;
+            // Koherentin summan lisävahvistusta hillitään, täysin synkroninen parvi ei räjähdä.
+            const double trim = 1.0 / std::sqrt (1.0 + lock * std::max (0.0, weights[sp] * r*r - 1.0));
+            b.syncTrim += 0.07 * (trim - b.syncTrim);
+            if (! neighbours) continue;
+            b.ax = b.ay = b.az = 0;
+            if (i >= (size_t) count || social <= 1e-5) continue;
+            double nearN = 0;
+            const double radius = 0.65 + 0.8 * p.distance;
+            for (int j = 0; j < count; ++j)
+            {
+                if ((size_t) j == i) continue;
+                const auto& o = bees[(size_t) j];
+                const double dx = o.x-b.x, dy = o.y-b.y, dz = o.z-b.z;
+                const double d2 = dx*dx + dy*dy + dz*dz;
+                if (d2 >= radius*radius) continue;
+                const double w = 1 - d2 / (radius*radius);
+                const double repel = d2 < 0.055 ? 0.065 / std::max (0.009, d2) : 0;
+                b.ax += w * (1.7*dx + 1.8*(o.vx-b.vx) - repel*dx);
+                b.ay += w * (1.7*dy + 1.8*(o.vy-b.vy) - repel*dy);
+                b.az += w * (1.7*dz + 1.8*(o.vz-b.vz) - repel*dz);
+                nearN += w;
+            }
+            const double norm = 1.0 / std::max (1.0, nearN);
+            b.ax = std::clamp (b.ax*norm, -12.0, 12.0);
+            b.ay = std::clamp (b.ay*norm, -12.0, 12.0);
+            b.az = std::clamp (b.az*norm, -8.0, 8.0);
+        }
+    }
+
+    void beeTick (Bee& b, double& l, double& r, bool background, double presence)
     {
         // surina: saha + kapea pulssi (pesässä pulssimaisempi), polyBLEP
-        const double dt = b.inc;
+        if (b.smoothInc <= 0) b.smoothInc = b.inc;
+        b.smoothInc += (b.inc - b.smoothInc) * pitchK;
+        const double dt = std::clamp (b.smoothInc + b.pullHz / fs, 1e-7, 0.45);
         b.ph += dt; if (b.ph >= 1.0) b.ph -= 1.0;
         double saw = 2.0 * b.ph - 1.0 - polyBlep (b.ph, dt);
         double ph2 = b.ph + 0.7; if (ph2 >= 1.0) ph2 -= 1.0;
         const double pulse = saw - (2.0 * ph2 - 1.0 - polyBlep (ph2, dt));   // pulssi 30 %
-        const double m = p.instrument;
-        double s;
-        if (b.sp == 0) s = saw * (0.6 + 0.4 * m) + pulse * 0.4 * (1.0 - m);
-        else
+        const double m = background ? 0.0 : instrumentNow;
+        b.sawMix += (b.sawT - b.sawMix) * positionK;
+        b.pulseMix += (b.pulseT - b.pulseMix) * positionK;
+        b.sineMix += (b.sineT - b.sineMix) * positionK;
+        const double t = 2.0 * b.ph - 1.0;
+        const double sine = -4.0 * t * (1.0 - std::abs (t));
+        double s = saw*b.sawMix + pulse*b.pulseMix + sine*b.sineMix;
+        b.gate += (b.gateT - b.gate) * gateK;
+        // Kaksi erikokoista siiveniskua jaksoa kohti. Käytetään BLEP-korjattuja pulssieroja.
+        // Taajuus ja väri ovat kokeellisia, eivät mitatusta hyönteisaineistosta.
+        if (wingsNow > 1e-5)
         {
-            const Species& sp = speciesTable()[(size_t) b.sp];
-            const double t = 2.0 * b.ph - 1.0;
-            const double sine = -4.0 * t * (1.0 - std::abs (t));            // paraabelisini
-            const double hive = saw * sp.saw + pulse * sp.pulse + sine * sp.sine;
-            const double inst = saw * (1.0 - 0.7 * sp.sine) + sine * 0.9 * sp.sine;
-            s = (hive + (inst - hive) * m) * sp.gain;
-            b.gate += (b.gateT - b.gate) * gateK;
-            s *= b.gate;
+            const double amount = wingsNow * (1.0 - 0.65 * m);
+            const double w = std::clamp (0.12 + 0.065 * b.jit + 0.016 * b.sp, 0.045, 0.32);
+            double a = b.ph + (0.46 + 0.045 * b.jit); if (a >= 1) a -= 1;
+            double z = a + 1 - w; if (z >= 1) z -= 1;
+            const double wing = 2.0 * (a - z) - polyBlep (a, dt) + polyBlep (z, dt);
+            s = (1.0 - 0.28 * amount) * s + 0.56 * amount * wing;
         }
         b.am += (b.amT - b.am) * b.amK;
-        s *= b.am;
+        s *= b.gate * b.am * b.syncTrim * presence;
         b.air += b.airA * (s - b.air);
         s = b.air;
         // liukuvat vahvistukset ja viiveet (ei naksahduksia)
-        b.gL += (b.tgL - b.gL) * 0.002; b.gR += (b.tgR - b.gR) * 0.002;
-        b.dL += (b.tdL - b.dL) * 0.002; b.dR += (b.tdR - b.dR) * 0.002;
+        b.gL += (b.tgL - b.gL) * positionK; b.gR += (b.tgR - b.gR) * positionK;
+        b.dL += (b.tdL - b.dL) * positionK; b.dR += (b.tdR - b.dR) * positionK;
         b.buf[(size_t) b.w] = (float) s;
         auto rd = [&b] (double d)
         {
-            double rp = b.w - d; if (rp < 0) rp += kDelay;
+            double rp = b.w - std::clamp (d, 0.0, (double) kDelay - 2); if (rp < 0) rp += kDelay;
             const int i0 = (int) rp; const double f = rp - i0;
             return b.buf[(size_t) i0] * (1.0 - f) + b.buf[(size_t) ((i0 + 1) % kDelay)] * f;
         };
@@ -596,3 +864,4 @@ private:
     }
 };
 } // namespace mh
+

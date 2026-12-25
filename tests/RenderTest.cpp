@@ -96,7 +96,12 @@ int main (int argc, char** argv)
     { // tila
         PesaProcessor a, b;
         if (auto* rp = a.apvts.getParameter (mh::id::anger)) rp->setValueNotifyingHost (0.8f);
+        for (const auto* pid : { mh::id::flock, mh::id::sync, mh::id::cavity, mh::id::wings })
+            a.apvts.getParameter (pid)->setValueNotifyingHost (0.65f);
         MemoryBlock mb; a.getStateInformation (mb); b.setStateInformation (mb.getData(), (int) mb.getSize());
+        const auto ep = b.engineParams();
+        check (std::abs (ep.flock-0.65f)<0.01f && std::abs (ep.sync-0.65f)<0.01f &&
+               std::abs (ep.cavity-0.65f)<0.01f && std::abs (ep.wings-0.65f)<0.01f, "parven elama: tila");
         const float f = b.apvts.getRawParameterValue (mh::id::anger)->load();
         check (std::abs (f - 0.8f) < 0.01f, String::formatted ("tila: vihaisuus %.2f", f));
     }
@@ -117,10 +122,13 @@ int main (int argc, char** argv)
     }
     { // vanha tila (ilman uusia säätimiä) latautuu oletuksin: suodin auki, laji mehiläinen
         PesaProcessor p;
+        for (const auto* pid : { mh::id::flock, mh::id::sync, mh::id::cavity, mh::id::wings })
+            p.apvts.getParameter (pid)->setValueNotifyingHost (1.0f);
         auto xml = std::make_unique<XmlElement> ("PARAMS");
         auto* e = xml->createNewChildElement ("PARAM"); e->setAttribute ("id", "anger"); e->setAttribute ("value", 0.7);
         MemoryBlock mb; AudioProcessor::copyXmlToBinary (*xml, mb); p.setStateInformation (mb.getData(), (int) mb.getSize());
         const auto ep = p.engineParams();
+        check (ep.flock == 0 && ep.sync == 0 && ep.cavity == 0 && ep.wings == 0, "vanha tila: uudet parametrit nollaan");
         check (ep.cutoff >= 19999.0f && ep.species1 == 0 && std::abs (ep.anger - 0.7f) < 0.01f, "vanha tila: oletukset kunnossa");
     }
     {
@@ -153,3 +161,4 @@ int main (int argc, char** argv)
     std::printf (failures == 0 ? "KAIKKI OK\n" : "%d VIRHETTÄ\n", failures);
     return failures == 0 ? 0 : 1;
 }
+
