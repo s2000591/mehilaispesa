@@ -31,7 +31,7 @@ private:
     void timerCallback() override;
     PesaProcessor& proc;
     int n = 0;
-    std::array<float, PesaProcessor::kShow> xs {}, ys {}, ls {};
+    std::array<float, PesaProcessor::kShow> xs {}, ys {}, ls {}, alarms {};
     float wing = 0;
 };
 
@@ -105,3 +105,4 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PesaEditor)
 };
+

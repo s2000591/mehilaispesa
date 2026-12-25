@@ -50,8 +50,51 @@ inline const std::vector<Preset>& presets()
             [] (Params& p) { p.species1 = 2; p.density = 18; p.anger = 0.7f; p.flight = 0.8f; p.hive = 0.5f; p.inside = 0.5f; p.distance = 0.25f; p.attack = 0.3f; p.release = 1.0f; p.bright = 0.7f; p.volumeDb = -3; },
             [] (Params& p) { p.species1 = 6; p.density = 12; p.anger = 0.0f; p.flight = 0.1f; p.hive = 0.2f; p.inside = 0.9f; p.detune = 0.3f; p.attack = 1.2f; p.release = 2.5f; p.bright = 0.4f;
                              p.cutoff = 1500.0f; p.reso = 0.3f; p.spring = 0.35f; });
+        // 0.3.0: uudet soundit vanhojen perään, indeksit säilyvät
+        add ("Yhteinen lento", "yhteinen_lento", [] (Params& p) {
+            p.density = 18; p.flock = 0.95f; p.wings = 0.7f; p.inside = 0.65f; p.hive = 0.12f;
+            p.flight = 0.6f; p.anger = 0.35f; p.distance = 0.6f; p.spring = 0.06f; });
+        add ("Kuningattarien kuoro", "kuningattarien_kuoro", [] (Params& p) {
+            p.species1 = 6; p.density = 5; p.flock = 1; p.inside = 0.8f; p.hive = 0; p.cavity = 0.6f;
+            p.wings = 0.25f; p.detune = 0.18f; p.flight = 0.18f; p.anger = 0.05f; p.spring = 0.08f; });
+        add ("Parvi löytää vireen", "parvi_loytaa_vireen", [] (Params& p) {
+            p.instrument = 0.83f; p.density = 15; p.detune = 0.2f; p.sync = 0.9f; p.flock = 0.55f;
+            p.anger = 0.1f; p.hive = 0; p.bright = 0.7f; p.attack = 0.5f; p.release = 1.6f; p.spring = 0.2f; });
+        add ("Vahakenno", "vahakenno", [] (Params& p) {
+            p.species1 = 1; p.species2 = 0; p.mix = 0.42f; p.density = 14; p.instrument = 0.18f;
+            p.cavity = 1; p.wings = 0.65f; p.flock = 0.55f; p.inside = 1; p.hive = 0.45f;
+            p.bright = 0.55f; p.spring = 0.08f; p.volumeDb = -4; });
+        add ("Hyttysen lento", "hyttysen_lento", [] (Params& p) {
+            p.species1 = 4; p.density = 3; p.wings = 0.8f; p.flock = 0.85f; p.hive = 0;
+            p.distance = 0.28f; p.flight = 0.75f; p.inside = 0.85f; p.anger = 0.2f; p.spring = 0; p.volumeDb = -5; });
+        addMorph ("Morfi: villi lento ja yhteinen vire", "morfi_villi_lento",
+            [] (Params& p) { p.density = 16; p.flock = 0.95f; p.wings = 0.75f; p.cavity = 0.7f; p.inside = 0.6f;
+                p.hive = 0.3f; p.anger = 0.4f; p.flight = 0.7f; p.distance = 0.55f; p.release = 1.8f; },
+            [] (Params& p) { p.instrument = 1; p.density = 16; p.flock = 0.2f; p.sync = 0.8f; p.wings = 0.2f;
+                p.detune = 0.28f; p.hive = 0; p.anger = 0; p.bright = 0.85f; p.spring = 0.22f; p.release = 1.8f; });
+        // 0.3.1: Ilmiöt. Vanhat 28 presetiä säilyvät edellä.
+        add ("Kaksijakoinen parvi", "kaksijakoinen_parvi", [] (Params& p) {
+            p.instrument=0.96f; p.detune=0.035f; p.anger=0.08f; p.flock=0.85f;
+            p.sync=1; p.emergence=1; p.density=16; p.hive=0; p.spring=0; p.attack=0.03f; p.volumeDb=-7;
+        });
+        add ("Tarttuva levottomuus", "tarttuva_levottomuus", [] (Params& p) {
+            p.instrument=0.28f; p.emergence=0.85f; p.flock=0.9f; p.sync=0.25f; p.anger=0.37f;
+            p.density=20; p.species1=0; p.species2=2; p.mix=0.25f; p.wings=0.5f; p.distance=0.42f;
+            p.hive=0.08f; p.inside=0.6f; p.spring=0.08f; p.volumeDb=-5;
+        });
+        add ("Osasävelsopu", "osasavelsopu", [] (Params& p) {
+            p.instrument=1; p.emergence=0.72f; p.sync=0.95f; p.flock=0.55f; p.detune=0.018f;
+            p.density=5; p.anger=0.02f; p.hive=0; p.bright=0.69f; p.attack=0.17f; p.release=1.1f;
+            p.spring=0.10f; p.volumeDb=-8;
+        });
+        addMorph ("Morfi: parven muisti", "morfi_parven_muisti",
+            [] (Params& p) { p.emergence=1; p.flock=0.9f; p.density=18; p.anger=0.28f; p.flight=0.6f;
+                p.hive=0.1f; p.wings=0.8f;p.cavity=0.45f;p.inside=0.65f;p.distance=0.5f;p.release=1.3f; },
+            [] (Params& p) { p.instrument=1; p.emergence=0.85f;p.sync=0.85f;p.density=18;p.detune=0.12f;
+                p.anger=0.05f;p.hive=0;p.spring=0.18f;p.flock=0.45f;p.release=1.3f;p.volumeDb=-6; });
         return v;
     }();
     return list;
 }
 } // namespace mh
+

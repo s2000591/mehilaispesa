@@ -49,7 +49,7 @@ public:
     // parvinäkymälle: mehiläisten paikat (äänisäie kirjoittaa, editori lukee)
     std::atomic<double> uiScale { 0.0 };   // käyttöliittymän koko; 0 = ei vielä valittu (sovitetaan näytölle)
     static constexpr int kShow = 160;
-    std::array<std::atomic<float>, kShow> swarmX {}, swarmY {}, swarmL {};
+    std::array<std::atomic<float>, kShow> swarmX {}, swarmY {}, swarmL {}, swarmA {};
     std::atomic<int> swarmN { 0 };
 
 private:
@@ -71,3 +71,4 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PesaProcessor)
 };
+

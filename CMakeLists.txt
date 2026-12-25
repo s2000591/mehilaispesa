@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
-project(Mehilaispesa VERSION 0.2.1)
+project(Mehilaispesa VERSION 0.3.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Staattinen MSVC-ajonaikainen kirjasto: Visual C++ -uudelleenjakelua ei tarvita
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+option(MH_BUILD_DSP_TESTS "Build standalone swarm DSP test" OFF)
 option(MH_BUILD_TESTS "Build offline render test" OFF)
 
 include(FetchContent)
@@ -55,4 +56,12 @@ if(MH_BUILD_TESTS)
     target_compile_definitions(RenderTest PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 MH_NO_PLUGIN_ENTRY=1 MH_VERSION="${PROJECT_VERSION}")
     target_link_libraries(RenderTest PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+endif()
+
+
+if(MH_BUILD_DSP_TESTS)
+    add_executable(SwarmTest tests/SwarmTest.cpp)
+    target_include_directories(SwarmTest PRIVATE Source ${KIRJASTO})
+    enable_testing()
+    add_test(NAME SwarmTest COMMAND SwarmTest)
 endif()

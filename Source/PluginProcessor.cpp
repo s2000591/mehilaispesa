@@ -130,6 +130,12 @@ void PesaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
             engine.noteOn (m.getNoteNumber(), m.getFloatVelocity());
         else if (m.isNoteOff())
             engine.noteOff (m.getNoteNumber());
+        else if (m.isPitchWheel())
+            engine.pitchBend ((m.getPitchWheelValue() - 8192) / 8192.0f);
+        else if (m.isControllerOfType (1))
+            engine.modWheel (m.getControllerValue() / 127.0f);
+        else if (m.isSustainPedalOn() || m.isSustainPedalOff())
+            engine.sustain (m.isSustainPedalOn());
         else if (m.isAllNotesOff() || m.isAllSoundOff())
             engine.allNotesOff (m.isAllSoundOff());
     }
@@ -137,9 +143,9 @@ void PesaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         engine.render (L + cursor, R + cursor, total - cursor);
 
     {
-        float xs[kShow], ys[kShow], ls[kShow];
-        const int n = engine.snapshot (xs, ys, ls, kShow);
-        for (int i = 0; i < n; ++i) { swarmX[(size_t) i].store (xs[i]); swarmY[(size_t) i].store (ys[i]); swarmL[(size_t) i].store (ls[i]); }
+        float xs[kShow], ys[kShow], ls[kShow], as[kShow];
+        const int n = engine.snapshot (xs, ys, ls, kShow, as);
+        for (int i = 0; i < n; ++i) { swarmX[(size_t) i].store (xs[i]); swarmY[(size_t) i].store (ys[i]); swarmL[(size_t) i].store (ls[i]); swarmA[(size_t) i].store (as[i]); }
         swarmN.store (n);
     }
     safety.process (L, R, total);
@@ -213,6 +219,18 @@ void PesaProcessor::setStateInformation (const void* data, int sizeInBytes)
                 }
             if (state.hasProperty ("uiScale"))
                 uiScale.store ((double) state["uiScale"]);
+            // 0.3.x: puuttuvat uudet parametrit nollaan myös silloin, kun tämän
+            // instanssin aiempi preset käytti parven uusia toimintoja.
+            for (const auto* pid : { mh::id::flock, mh::id::sync, mh::id::cavity, mh::id::wings, mh::id::emergence })
+            {
+                if (! state.getChildWithProperty ("id", juce::String (pid)).isValid())
+                {
+                    juce::ValueTree param ("PARAM");
+                    param.setProperty ("id", juce::String (pid), nullptr);
+                    param.setProperty ("value", 0.0f, nullptr);
+                    state.appendChild (param, nullptr);
+                }
+            }
             apvts.replaceState (state);
         }
 }
@@ -220,3 +238,4 @@ void PesaProcessor::setStateInformation (const void* data, int sizeInBytes)
 #ifndef MH_NO_PLUGIN_ENTRY
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new PesaProcessor(); }
 #endif
+

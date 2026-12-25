@@ -192,6 +192,11 @@ PesaPanel::PesaPanel (PesaProcessor& p) : proc (p), swarm (p)
     phonesAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, id::binaural, phones);
     addAndMakeVisible (phones);
 
+    knob (id::flock, u8 ("Yhteisö"), u8 ("Mehiläiset reagoivat naapureiden lentoon ja kaartavat yhdessä. Kuningattaret vastaavat toistensa piippauksiin. Vaikutus vähenee instrumentin puolella."));
+    knob (id::sync, "Tahdistus", u8 ("Saman lajin oskillaattorit vetävät toistensa vaiheita puoleensa. Osittain lukittuva parvi sykkii. Modulaatiopyörä lisää vaikutusta."));
+    knob (id::cavity, "Kenno", u8 ("Kuvitteellisen pesän vaimennettuja onteloresonansseja. Sisällä lisää vaikutusta."));
+    knob (id::wings, "Siivet", u8 ("Lisää surinaan toinen hieman epäsymmetrinen siiveniskupulssi. Pesässä vahvempi kuin instrumentissa."));
+    knob (id::emergence, u8 ("Ilmiöt"), u8 ("Paikallinen tahdistus, vastavaiheiset ryhmät, tarttuva kiihtymys ja väsymys. Tahdistus ja Yhteisö vaikuttavat muihin mehiläisiin. Instrumenttipäässä yhteiset osasävelet vetävät toisiaan."));
     knob (id::density, "Tiheys", u8 ("Mehiläisiä nuottia kohti (1–24). Instrumentin puolella = supersawin äänten määrä."));
     knob (id::anger, "Vihaisuus", u8 ("Kiihtyneet mehiläiset: korkeampi ja kireämpi surina, nopeampi lento, lepatus ja syöksyt kohti kuulijaa. "
                                        "Instrumentin puolella vire alkaa vapista."));
@@ -418,7 +423,9 @@ void PesaPanel::resized()
     sections.clear();
     auto K = [this] (const char* pid) { return byId[pid]; };
     presetBox.setBounds (getWidth() - 300, 20, 280, 30);
-    swarm.setBounds (16, 80, 420, getHeight() - 96);
+    swarm.setBounds (16, 80, 420, getHeight() - 96 - 150 - 8);
+    auto life = section (Rectangle<int> (16, getHeight() - 166, 420, 150), u8 ("PARVEN ELÄMÄ"));
+    placeRow (life, { K (id::flock), K (id::sync), K (id::cavity), K (id::wings), K (id::emergence) });
 
     auto right = getLocalBounds().withTrimmedLeft (452).withTrimmedTop (80).withTrimmedRight (16).withTrimmedBottom (16);
     const int kh = 100, rowH = 150, gap = 8;
@@ -488,6 +495,7 @@ void SwarmView::timerCallback()
         xs[(size_t) i] = proc.swarmX[(size_t) i].load();
         ys[(size_t) i] = proc.swarmY[(size_t) i].load();
         ls[(size_t) i] = proc.swarmL[(size_t) i].load();
+        alarms[(size_t) i] = proc.swarmA[(size_t) i].load();
     }
     wing = 1.0f - wing;
     repaint();
@@ -536,6 +544,13 @@ void SwarmView::paint (Graphics& g)
         const Point<float> q (c.x + x / d * rp, c.y - y / d * rp);
         const float lv = jlimit (0.0f, 1.0f, ls[(size_t) i]);
         if (lv < 0.02f) continue;
+        const float alarm = jlimit (0.0f, 1.0f, alarms[(size_t) i]);
+        if (alarm > 0.025f)
+        {
+            const float size = 8.0f + 6.0f * alarm;
+            g.setColour (Colour (0xfff36b48).withAlpha (0.65f * alarm * lv));
+            g.drawEllipse (q.x - size, q.y - size, size * 2.0f, size * 2.0f, 1.3f);
+        }
         drawBee (g, q, 5.0f + 2.0f * lv, 0.35f + 0.65f * lv, ((i & 1) ? wing : 1.0f - wing));
     }
     g.setColour (creamDim);
@@ -543,3 +558,4 @@ void SwarmView::paint (Graphics& g)
     g.drawText (phonesOn ? mh::u8 ("kuulokkeet: binauraalinen") : mh::u8 ("kaiuttimet: stereo"),
                 b.reduced (12.0f, 8.0f).removeFromBottom (16.0f).toNearestInt(), Justification::centredRight);
 }
+
