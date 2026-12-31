@@ -24,7 +24,7 @@ if(NOT EXISTS ${KIRJASTO}/KhFilters.h)
 endif()
 
 juce_add_plugin(Mehilaispesa
-    COMPANY_NAME "s2000591"
+    COMPANY_NAME "Attic Workshop"
     PRODUCT_NAME "Mehilaispesa"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
