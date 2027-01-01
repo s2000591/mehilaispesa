@@ -12,6 +12,12 @@ kuulijan ympärillä. Etäisyys vaimentaa ja tummentaa (ilman vaimennus), liike 
 Ääniketju: parvi (6 nuottia × enintään 24 mehiläistä) → tilaääni (stereo tai binauraalinen) → nuottikohtainen
 alipäästö ja suodinverho → + taustapesä → DC-esto → jousikaiku (kirjaston `kfx::Spring`) → turvaketju
 
+## Kevennys 0.3.2
+
+Parvipresetit vievät noin 40 % vähemmän prosessoria, suodinpresetit 7–22 %. Esimerkiksi "Tarttuva levottomuus" 31 → 17 % ja "Hunajasweep" 28 → 22 % yhdestä ytimestä (pilvikone, kolme vuorottaista ajoa). Mehiläiset lasketaan lohkoina kaksi rinnakkain (SSE2), ja koko parvelle yhteiset luvut lasketaan kerran.
+
+Ääni on ennallaan. 46 presettiä ja asetusta sekä 160 satunnaista moottoriajoa (8–192 kHz, vaihtelevat lohkot, nuotit ja säädöt) ovat bitilleen samoja kuin 0.3.1, myös ilman SSE2:ta. `SwarmTest` menee läpi. Ei kokeiltu DAWissa. Kirjasto pysyy vanhassa versiossa, koska uudempi muuttaa suodinpresettien soundia.
+
 ## Säätimet
 
 | Osio | Säätimet | Selitys |
