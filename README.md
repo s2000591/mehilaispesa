@@ -14,9 +14,11 @@ alipäästö ja suodinverho → + taustapesä → DC-esto → jousikaiku (kirjas
 
 ## Kevennys 0.3.2
 
-Parvipresetit vievät noin 40 % vähemmän prosessoria, suodinpresetit 7–22 %. Esimerkiksi "Tarttuva levottomuus" 31 → 17 % ja "Hunajasweep" 28 → 22 % yhdestä ytimestä (pilvikone, kolme vuorottaista ajoa). Mehiläiset lasketaan lohkoina kaksi rinnakkain (SSE2), ja koko parvelle yhteiset luvut lasketaan kerran.
+Kuorma yhdestä ytimestä (pilvikone, paras kolmesta vuorottaisesta ajosta): "Tarttuva levottomuus" noin 31 → 17 %, "Hunajasweep" 25 → 17 %, "Suodatettu supersaw" 22 → 16 % ja "Kimalaisbasso" 20 → 17 %. Muut parvipresetit vievät noin 40 % vähemmän. Mehiläiset lasketaan lohkoina kaksi rinnakkain (SSE2), ja koko parvelle yhteiset luvut lasketaan kerran.
 
-Ääni on ennallaan. 46 presettiä ja asetusta sekä 160 satunnaista moottoriajoa (8–192 kHz, vaihtelevat lohkot, nuotit ja säädöt) ovat bitilleen samoja kuin 0.3.1, myös ilman SSE2:ta. `SwarmTest` menee läpi. Ei kokeiltu DAWissa. Kirjasto pysyy vanhassa versiossa, koska uudempi muuttaa suodinpresettien soundia.
+- **Moottorin muutos ei muuta ääntä.** 46 presettiä ja asetusta sekä 160 satunnaista moottoriajoa (8–192 kHz, vaihtelevat lohkot, nuotit ja säädöt) olivat vanhalla kirjastolla bitilleen samoja kuin 0.3.1, myös ilman SSE2:ta.
+- **Kirjasto päivitettiin** (käyttäjän luvalla 1.1.2027), ja suotimen ylinäytteistin on parempi kuin ennen. Suodinpreseteissä taso, huippu ja taajuuskaistat pysyivät 0,1 dB:n sisällä, mutta ääni tulee suotimesta 16–17 näytettä (noin 0,35 ms) myöhemmin.
+- `SwarmTest` menee läpi. Ei kokeiltu DAWissa eikä kuunneltu.
 
 ## Säätimet
 
